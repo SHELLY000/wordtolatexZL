@@ -107,7 +107,7 @@ const val = (id) => (doc.getElementById(id) || {}).value || "";
     fileMeta: text("fileMeta"), qualityScore: text("qualityScore"),
     counts: { sections: text("sectionCount"), figures: text("figureCount"), tables: text("tableCount"), references: text("referenceCount") },
     checks: [...doc.querySelectorAll("#checkList .check-item")].map((n) => (n.classList.contains("warn") ? "! " : "✓ ") + n.textContent.trim().replace(/^[✓!]/, "")),
-    title: val("titleInput"), abstract: val("abstractInput"), keywords: val("keywordsInput"),
+    title: val("titleInput"), subtitle: val("subtitleInput"), abstract: val("abstractInput"), keywords: val("keywordsInput"),
     authors: [...doc.querySelectorAll("#authorEditor .author-card")].map((card) => { const g = (f) => { const el = card.querySelector('[data-field="' + f + '"]'); return el ? (el.type === "checkbox" ? el.checked : el.value) : undefined; }; return { name: g("name"), email: g("email"), orcid: g("orcid"), department: g("department"), institution: g("institution"), city: g("city"), country: g("country"), corresponding: g("corresponding") }; }),
     blocks: [...doc.querySelectorAll("#contentEditor .content-block")].map((b) => { const label = b.querySelector("header b").textContent; const t = b.querySelector(".content-block-value").textContent.replace(/\s+/g, " ").trim(); return label + " | " + t.slice(0, 90) + (t.length > 90 ? "…" : ""); }),
   };

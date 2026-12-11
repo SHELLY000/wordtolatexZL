@@ -82,6 +82,7 @@ __STYLES__
         <div class="template-summary"><span id="templateClassBadge">ACM</span><div><b id="templateClassName">ACM sigconf two columns (final version)</b><small id="templateMainName" data-i18n="template.mainName">Built-in acmart v2.20 · main.tex</small></div></div>
         <div class="section-head"><h2 data-i18n="review.heading">Paper metadata</h2><span id="recognitionBadge" class="success-tag" data-i18n="review.recognised">Recognised</span></div>
         <label><span data-i18n="review.titleField">Title</span><textarea id="titleInput" rows="2" placeholder="Paper title"></textarea></label>
+        <label><span data-i18n="review.subtitleField">Subtitle</span><textarea id="subtitleInput" rows="1"></textarea></label>
         <div class="author-section-head"><div><b data-i18n="review.authorsTitle">Authors and affiliations</b><small data-i18n="review.authorsHint">Check each author; set the corresponding author and ORCID</small></div><button id="addAuthor" type="button" data-i18n="review.addAuthor">＋ Add author</button></div>
         <div class="author-editor" id="authorEditor"></div>
         <input class="hidden" id="authorsInput"><input class="hidden" id="affiliationInput"><input class="hidden" id="emailInput">
@@ -135,7 +136,7 @@ __STYLES__
           <div class="paper-running"><span>Conference’26, 2026</span><span>Author et al.</span></div>
           <header class="paper-front">
             <p class="paper-kicker">Proceedings of the Conference</p>
-            <h1 id="paperTitle">Your Paper Title</h1>
+            <h1 id="paperTitle"><span id="paperTitleText">Your Paper Title</span><span id="paperSubtitle" class="paper-subtitle" hidden></span></h1>
             <div class="paper-authors" id="paperAuthors">
               <div><b>Author Name</b><span>Department</span><span>Institution</span><span>City, Country</span><span><a href="mailto:author@example.com">author@example.com</a></span></div>
             </div>

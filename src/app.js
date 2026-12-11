@@ -107,7 +107,7 @@
   const els = {
     fileInput: $("fileInput"), dropZone: $("dropZone"), fileCard: $("fileCard"), fileName: $("fileName"), fileMeta: $("fileMeta"),
     emptyNotice: $("emptyNotice"), next: $("nextBtn"), back: $("backBtn"), paper: $("paper"), body: $("paperBody"),
-    title: $("titleInput"), authors: $("authorsInput"), affiliation: $("affiliationInput"), email: $("emailInput"),
+    title: $("titleInput"), subtitle: $("subtitleInput"), authors: $("authorsInput"), affiliation: $("affiliationInput"), email: $("emailInput"),
     abstract: $("abstractInput"), keywords: $("keywordsInput"), doi: $("doiInput"), ccs: $("ccsInput")
   };
 
@@ -155,7 +155,7 @@
     else setStep("review");
   });
   els.back.addEventListener("click", () => setStep(state.step === "export" ? "review" : "import"));
-  [els.title, els.authors, els.affiliation, els.email, els.abstract, els.keywords, els.doi, els.ccs].forEach((input) => input.addEventListener("input", () => { autoGrow(input); applyFixedTemplate(); updatePreview(); }));
+  [els.title, els.subtitle, els.authors, els.affiliation, els.email, els.abstract, els.keywords, els.doi, els.ccs].forEach((input) => input.addEventListener("input", () => { autoGrow(input); applyFixedTemplate(); updatePreview(); }));
   $("zoomOut").addEventListener("click", () => setZoom(state.zoom - 8));
   $("zoomIn").addEventListener("click", () => setZoom(state.zoom + 8));
   $("printPdf").addEventListener("click", prepareLocalPdf);
@@ -542,6 +542,7 @@ ${rights.join("\n")}
         if (!name || /['"]/.test(name) || /^heading \d$/i.test(name)) return; // mammoth handles built-in headings
         if (/caption|图题|表题/i.test(name)) { map.push("p[style-name='" + name + "'] => figcaption:fresh"); return; }
         if (/^(subtitle|abstract|keywords)$/i.test(name)) return;
+        if (/sub\s*title|副标题/i.test(name)) { map.push("p[style-name='" + name + "'] => p.subtitle:fresh"); return; }
         if (/^title$/i.test(name)) return;
         if (/title/i.test(name) && !/sub/i.test(name)) { map.push("p[style-name='" + name + "'] => h1.title:fresh"); return; }
         const lvl = level(id, 0);
@@ -581,6 +582,7 @@ ${rights.join("\n")}
   // heading and the first sentence share one paragraph. A "heading" that reads like a paragraph is demoted or split.
   function fixRunInHeadings(root) {
     [...root.querySelectorAll("h1, h2, h3, h4")].forEach((h) => {
+      if (h.classList.contains("title")) return;
       const text = h.textContent.replace(/\s+/g, " ").trim();
       const long = text.length > 100 || (text.length > 60 && /[.。!?]$/.test(text));
       if (!long) return;
@@ -607,7 +609,7 @@ ${rights.join("\n")}
     const KNOWN = /^(acknowledg(e)?ments?|references?|bibliography|works cited|author contributions?|declarations?|conflicts? of interest|funding|data availability|参考文献|致谢)\b/i;
     let lastNumberedLevel = 0, lastLetter = "", seenNumbered = false;
     [...root.querySelectorAll("p")].forEach((p) => {
-      if (p.closest("table, li")) return;
+      if (p.closest("table, li") || p.matches(".title,.subtitle")) return;
       const text = p.textContent.replace(/\s+/g, " ").trim();
       if (!text || text.length > 100 || /[.:;,。；，：]$/.test(text)) return;
       const boldLen = [...p.querySelectorAll("strong, b")].map((s) => s.textContent.replace(/\s+/g, " ").trim()).join("").length;
@@ -704,29 +706,31 @@ ${rights.join("\n")}
       if (looksLikeSectionHeading(text) || /^(abstract|摘要|keywords?|关键词|references|参考文献)$/i.test(text)) score -= 40;
       if (/@|doi\s*:|university|college|institute|department|大学|学院|研究院/i.test(text)) score -= 16;
       return { node, text, score };
-    }).filter((item) => item.text.length > 4 && item.text.length < 320).sort((a, b) => b.score - a.score);
+    }).filter((item) => !item.node.matches(".subtitle") && item.text.length > 4 && item.text.length < 320).sort((a, b) => b.score - a.score);
     const KEYWORDS_RE = /^(keywords?|index terms?|关键词|key words)\s*[:：.—-]?\s*/i;
     const CCS_RE = /^ccs\s*concepts?\s*[:：.—-]?\s*/i;
     const abstractData = extractLabeledBlock(nodes, /^(abstract|摘要)\s*[:：.—-]?\s*/i, /^(keywords?|index terms?|关键词|key words|ccs\s*concepts?)\s*[:：.—-]?\s*/i, false, 6000);
     const ccsData = extractLabeledBlock(nodes, CCS_RE, KEYWORDS_RE, true, 400);
     const keywordData = extractLabeledBlock(nodes, KEYWORDS_RE, /^(\d+(\.\d+)*[.)]?\s+|[IVX]+[.)]\s+)?(introduction|引言|background|背景)\b/i, true, 400);
     const abstractFound = abstractData.startIndex >= 0;
-    const orderedTitle = titleAboveOrderedAuthors(nodes, abstractFound ? abstractData.startIndex : nodes.length);
     const bestTitle = titleCandidates[0];
-    const titleNode = orderedTitle?.node || (bestTitle && bestTitle.score > 5 ? bestTitle.node : null);
-    const title = orderedTitle?.text || (titleNode ? titleNode.textContent.trim() : filename.replace(/\.docx$/i, ""));
-    const titleIndex = titleNode ? nodes.indexOf(titleNode) : -1;
-    const frontStart = titleIndex + 1;
-    const frontEnd = abstractFound ? abstractData.startIndex : findFrontMatterEnd(nodes, frontStart);
-    const frontLines = orderedTitle ? frontMatterLines(nodes, titleIndex, frontEnd).slice(1) : frontMatterLines(nodes, frontStart, frontEnd);
+    const fallback = bestTitle?.score > 5 ? bestTitle.node : null;
+    const { titleLines, firstAuthor, authorOffset } = findTitleBlock(nodes, abstractFound ? abstractData.startIndex : nodes.length, fallback);
+    const subtitleIndex = titleLines.findIndex((line, index) => index > 0 && isSubtitleLine(line));
+    const title = titleLineText(subtitleIndex < 0 ? titleLines : titleLines.slice(0, subtitleIndex)) || filename.replace(/\.docx$/i, "");
+    const subtitle = subtitleIndex < 0 ? "" : titleLineText(titleLines.slice(subtitleIndex));
+    const titleIndex = nodes.indexOf(titleLines[0]?.node);
+    const lastTitleIndex = nodes.indexOf(titleLines.at(-1)?.node);
+    const frontStart = firstAuthor ? nodes.indexOf(firstAuthor.node) : lastTitleIndex + 1;
+    const frontEnd = abstractFound ? abstractData.startIndex : findFrontMatterEnd(nodes, firstAuthor ? frontStart + 1 : frontStart);
+    const frontLines = frontMatterLines(nodes, frontStart, frontEnd).slice(authorOffset);
     const authorRecords = assembleAuthors(frontLines);
-    const remove = new Set();
-    if (titleNode) remove.add(titleNode);
+    const remove = new Set(titleLines.map((line) => line.node));
     const markRange = (data) => { if (data.startIndex >= 0) for (let i = data.startIndex; i <= data.endIndex; i++) remove.add(nodes[i]); };
     markRange(abstractData); markRange(keywordData); markRange(ccsData);
     // With an abstract present everything between title and abstract is front matter.
     // Without one, only remove the lines actually recognised as author/affiliation/contact info so body text is never lost.
-    if (abstractFound) for (let i = frontStart; i < frontEnd; i++) remove.add(nodes[i]);
+    if (abstractFound) for (let i = titleIndex + 1; i < frontEnd; i++) remove.add(nodes[i]);
     else frontLines.forEach((line) => { if (line.consumed) remove.add(line.node); });
 
     let inReferences = false;
@@ -755,7 +759,7 @@ ${rights.join("\n")}
     const referenceItems = referencesHeading ? extractReferenceItems(referencesHeading) : [];
     const textOnly = wrap.textContent.replace(/\s+/g, " ").trim();
     return {
-      title,
+      title, subtitle,
       authors: authorRecords.map((a) => a.name).join("; "),
       affiliation: authorRecords.map(authorAffiliation).filter(Boolean).join("; "),
       email: authorRecords.map((a) => a.email).filter(Boolean).join("; "),
@@ -961,22 +965,49 @@ ${rights.join("\n")}
     return lines;
   }
 
-  // Use a complete five-line author block as the title anchor, even for an unstyled short title.
-  function titleAboveOrderedAuthors(nodes, end) {
+  function hasSubtitlePrefix(text) { return /^(?:[—–-]\s*|subtitle\s*[:：]|副标题\s*[:：])/i.test(text); }
+  function isSubtitleLine(line) { return line.node.matches(".subtitle") || hasSubtitlePrefix(line.text); }
+
+  function titleLineText(lines) {
+    return lines.map((line) => line.text.replace(/\uE000([^\uE001]*)\uE001/g, "$1")).join("\n");
+  }
+
+  // The title can span several paragraphs or share a paragraph with the author through a Word line break.
+  function findTitleBlock(nodes, end, fallback) {
     const lines = frontMatterLines(nodes, 0, Math.min(end, 24));
-    const styledTitle = nodes.find((node) => node.matches("h1.title,.title"));
-    for (let i = 0; i + 5 < lines.length; i++) {
-      const line = lines[i];
-      if (styledTitle && line.node !== styledTitle) continue;
-      if (line.node === lines[i - 1]?.node || line.node.tagName === "TABLE") continue;
-      if (nodes.indexOf(line.node) >= 12) break;
-      if (/^(?:[—–-]|subtitle\s*[:：])/i.test(line.text) || looksLikeSectionHeading(line.text)) continue;
-      const title = parseFrontLine(line.text);
-      if (title.kind === "note" || title.kind === "contact" || line.text.match(EMAIL_RE)) continue;
-      if (title.addressOnly && /[,，]/.test(line.text) && splitAffiliation(title.affiliation).country) continue;
-      if (readOrderedAuthor(lines, i + 1)) return { node: line.node, text: line.text.replace(/\uE000([^\uE001]*)\uE001/g, "$1") };
+    const styledStart = lines.findIndex((line) => line.node.matches(".title"));
+    const first = Math.max(styledStart, 0);
+    const fields = lines.map((line) => parseFrontLine(line.text));
+    for (let i = first + 1; i < lines.length; i++) {
+      const line = lines[i], next = lines[i + 1], info = fields[i], after = fields[i + 1];
+      if (/^H[1-6]$/.test(line.node.tagName) && !line.node.matches(".title,.subtitle") && looksLikeSectionHeading(line.text)) break;
+      if (!info.names.length || hasSubtitlePrefix(line.text) || looksLikeSectionHeading(line.text)) continue;
+      if (line.node.matches(".title,.subtitle") && line.node !== lines[i - 1].node) continue;
+      const namedContact = info.names.some((name) => name.email || name.orcid) || !!(info.emails.length || info.orcids.length);
+      const followingAffiliation = next && !isSubtitleLine(next) && (after.kind === "contact" || AFFILIATION_RE.test(after.affiliation || ""));
+      if (!namedContact && !followingAffiliation && !readOrderedAuthor(lines, i)) continue;
+      const titleLines = lines.slice(first, i).filter((part, index) =>
+        part.node.matches(".title,.subtitle") || (
+          part.node.tagName !== "TABLE" && !["note", "contact"].includes(fields[first + index].kind) &&
+          !/^(?:(?:original research|research|original|review) article|article in press|open access)$/i.test(part.text)
+        )
+      );
+      if (titleLines.length) {
+        const authorOffset = lines.slice(0, i).filter((part) => part.node === line.node).length;
+        return { titleLines, firstAuthor: line, authorOffset };
+      }
+      break;
     }
-    return null;
+    const fallbackIndex = styledStart >= 0 ? styledStart : lines.findIndex((line) => line.node === fallback);
+    const titleLines = [];
+    if (fallbackIndex >= 0) {
+      const titleNode = lines[fallbackIndex].node;
+      for (const line of lines.slice(fallbackIndex)) {
+        if (line.node !== titleNode && !line.node.matches(".title") && !isSubtitleLine(line)) break;
+        titleLines.push(line);
+      }
+    }
+    return { titleLines, firstAuthor: null, authorOffset: 0 };
   }
 
   // Strip affiliation markers (superscripts, trailing digits, *, †) from a name/affiliation fragment.
@@ -1188,13 +1219,14 @@ ${rights.join("\n")}
 
   function populateFields(data) {
     els.title.value = data.title;
+    els.subtitle.value = data.subtitle;
     els.abstract.value = data.abstract;
     els.keywords.value = data.keywords;
     state.authors = (data.authorRecords || []).map((a) => ({ ...blankAuthor(), ...a }));
     if (!state.authors.length) state.authors = [blankAuthor()];
     renderAuthorEditor();
     renderContentEditor();
-    [els.title, els.abstract].forEach(autoGrow);
+    [els.title, els.subtitle, els.abstract].forEach(autoGrow);
   }
 
   function renderContentEditor() {
@@ -1459,7 +1491,9 @@ ${rights.join("\n")}
     const conference = state.conference || {};
     const displayYear = conference.year || "Year";
     const displayShort = conference.shortName || "Conference";
-    $("paperTitle").textContent = meta.title || "Untitled Paper";
+    $("paperTitleText").textContent = meta.title || "Untitled Paper";
+    $("paperSubtitle").textContent = meta.subtitle;
+    $("paperSubtitle").hidden = !meta.subtitle;
     $("paperAbstract").textContent = meta.abstract || "Abstract not detected. Add or verify the abstract in the review panel.";
     $("paperKeywords").textContent = meta.keywords ? normalizeKeywords(meta.keywords) : "Keywords not detected";
     const ccsText = ccsPreviewText();
@@ -1478,7 +1512,8 @@ ${rights.join("\n")}
     els.paper.querySelector(".paper-running span:first-child").textContent = manuscript ? "" : conferenceLine;
     els.paper.querySelector(".paper-running span:last-child").textContent = firstAuthor + (names.length > 1 ? " et al." : "");
     els.paper.querySelector(".paper-kicker").textContent = "";
-    els.paper.querySelector(".citation-strip").textContent = "ACM Reference Format: " + (meta.authors || "Author Name") + ". " + displayYear + ". " + (meta.title || "Paper Title") + ". In Proceedings of " + (conference.name || "the conference") + " (" + displayShort + "). ACM, New York, NY, USA." + (doi ? " https://doi.org/" + doi : "");
+    const citationTitle = [meta.title || "Paper Title", meta.subtitle].filter(Boolean).join(": ").replace(/\s+/g, " ");
+    els.paper.querySelector(".citation-strip").textContent = "ACM Reference Format: " + (meta.authors || "Author Name") + ". " + displayYear + ". " + citationTitle + ". In Proceedings of " + (conference.name || "the conference") + " (" + displayShort + "). ACM, New York, NY, USA." + (doi ? " https://doi.org/" + doi : "");
     // First-page rights block, following what acmart actually prints for each \setcopyright value.
     const notices = {
       full: "Permission to make digital or hard copies of all or part of this work for personal or classroom use is granted without fee provided that copies are not made or distributed for profit or commercial advantage and that copies bear this notice and the full citation on the first page. Copyrights for components of this work owned by others than the author(s) must be honored. Abstracting with credit is permitted. To copy otherwise, or republish, to post on servers or to redistribute to lists, requires prior specific permission and/or a fee. Request permissions from permissions@acm.org.",
@@ -1562,7 +1597,7 @@ ${rights.join("\n")}
       [state.authors.every((a) => !a.name || a.country), t("checks.country.ok"), t("checks.country.warn", { n: noCountry })],
       [(meta.keywords || "").length < 400 && (meta.abstract || "").length < 6000, t("checks.length.ok"), t("checks.length.warn")],
       [!!meta.ccs, t("checks.ccs.ok"), t("checks.ccs.warn") + (state.metadata.ccsText ? t("checks.ccs.manuscript", { text: state.metadata.ccsText.slice(0, 80) }) : "")],
-      [true, cjkCount(meta.title + meta.abstract + meta.keywords) + stats.cjk === 0 ? t("checks.cjk.none") : t("checks.cjk.present"), ""]
+      [true, cjkCount(meta.title + meta.subtitle + meta.abstract + meta.keywords) + stats.cjk === 0 ? t("checks.cjk.none") : t("checks.cjk.present"), ""]
     ];
     if (stats.equationReview) checks.push([false, "", t("checks.equations.review", { n: stats.equationReview })]);
     const passed = checks.filter((item) => item[0]).length;
@@ -1635,7 +1670,7 @@ ${rights.join("\n")}
 
   function currentMeta() {
     syncLegacyAuthorFields();
-    return { title: els.title.value.trim(), authors: els.authors.value.trim(), affiliation: els.affiliation.value.trim(), email: els.email.value.trim(), abstract: els.abstract.value.trim(), keywords: els.keywords.value.trim(), doi: els.doi.value.trim(), ccs: ccsLatex() };
+    return { title: els.title.value.trim(), subtitle: els.subtitle.value.trim(), authors: els.authors.value.trim(), affiliation: els.affiliation.value.trim(), email: els.email.value.trim(), abstract: els.abstract.value.trim(), keywords: els.keywords.value.trim(), doi: els.doi.value.trim(), ccs: ccsLatex() };
   }
 
   function splitAuthors(value) {
@@ -1731,12 +1766,14 @@ ${rights.join("\n")}
 
   function mergeIntoTemplate(template, meta, bodyTex) {
     const authorNames = state.authors.filter((a) => a.name).map((a) => a.name);
-    const fullTitle = texEscape(meta.title || "Untitled Paper");
-    const shortTitle = (meta.title || "").length > 55 ? "[" + texEscape((meta.title || "").slice(0, 52).replace(/\s+\S*$/, "")) + "…]" : "";
-    const hasCjk = cjkCount((meta.title || "") + meta.authors + meta.affiliation + meta.abstract + meta.keywords + bodyTex) > 0;
+    const mainTitle = (meta.title || "Untitled Paper").replace(/\s+/g, " ");
+    const fullTitle = texEscape(mainTitle);
+    const shortTitle = mainTitle.length > 55 ? "[" + texEscape(mainTitle.slice(0, 52).replace(/\s+\S*$/, "")) + "…]" : "";
+    const subtitle = meta.subtitle ? "\n\\subtitle{" + texEscape(meta.subtitle.replace(/\s+/g, " ")) + "}" : "";
+    const hasCjk = cjkCount(mainTitle + meta.subtitle + meta.authors + meta.affiliation + meta.abstract + meta.keywords + bodyTex) > 0;
     const values = {
       TITLE: fullTitle,
-      TITLECMD: "\\title" + shortTitle + "{" + fullTitle + "}",
+      TITLECMD: "\\title" + shortTitle + "{" + fullTitle + "}" + subtitle,
       CJK: hasCjk ? "\\IfFileExists{xeCJK.sty}{\\usepackage{xeCJK}\\IfFontExistsTF{Noto Serif CJK SC}{\\setCJKmainfont{Noto Serif CJK SC}}{\\IfFontExistsTF{SimSun}{\\setCJKmainfont{SimSun}}{\\IfFontExistsTF{Songti SC}{\\setCJKmainfont{Songti SC}}{}}}}{}" : "",
       AUTHORS: authorLatex(meta, state.templateType),
       SHORTAUTHORS: authorNames.length >= 3 ? "\\renewcommand{\\shortauthors}{" + texEscape(authorNames[0]) + " et al.}\n" : "",
@@ -2069,11 +2106,11 @@ ${rights.join("\n")}
   function resetWord() {
     state.file = null; state.sourceHtml = ""; state.bodyHtml = ""; state.metadata = {}; state.authors = [blankAuthor()];
     els.fileInput.value = ""; els.fileCard.classList.add("hidden"); els.dropZone.classList.remove("hidden");
-    [els.title, els.authors, els.affiliation, els.email, els.abstract, els.keywords, els.doi, els.ccs].forEach((input) => input.value = "");
+    [els.title, els.subtitle, els.authors, els.affiliation, els.email, els.abstract, els.keywords, els.doi, els.ccs].forEach((input) => input.value = "");
     state.equationsDropped = 0; state.charts = 0; state.oleObjects = 0; state.mathErrors = 0; state.citeStats = null;
     state.renderedBodyHtml = ""; state.bodyStatsCache = null; state.headingMap = {};
     renderAuthorEditor();
-    $("paperTitle").textContent = "Your Paper Title"; $("paperAbstract").textContent = "Upload a Word manuscript to generate an ACM formatted preview."; $("paperKeywords").textContent = "conference paper, intelligent typesetting";
+    $("paperTitleText").textContent = "Your Paper Title"; $("paperSubtitle").textContent = ""; $("paperSubtitle").hidden = true; $("paperAbstract").textContent = "Upload a Word manuscript to generate an ACM formatted preview."; $("paperKeywords").textContent = "conference paper, intelligent typesetting";
     els.body.innerHTML = "<section><h2>1 INTRODUCTION</h2><p>The manuscript body, figures, tables, and references will appear here after upload.</p></section><section><h2>2 DOCUMENT CHECK</h2><p>After recognition, verify paper metadata before exporting.</p></section>";
     $("contentEditor").innerHTML = '<div class="content-empty">' + escapeHtml(t("review.bodyEmpty")) + '</div>';
     state.fileMetaKey = null; state.recognitionKey = null;

@@ -26,6 +26,8 @@ latest version and therefore does not change from release to release.
   including a title separated from the author's name by a Word line break.
 
 ### Fixed
+- Read all title lines before the first author. Preserve Word subtitles in the preview,
+  in an editable field, and in the exported ACM subtitle.
 - Read each complete five-line author block as one record. Keep abbreviated institutions,
   unfamiliar department names and linked e-mail addresses with their own author.
 - Link numeric citations by their source labels, including citation ranges with en dashes.
