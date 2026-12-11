@@ -242,23 +242,23 @@
     return latex;
   }
 
-  async function readDocument(zip, objects) {
+  async function readDocument(zip, objects, documentPart = "word/document.xml") {
     const equations = new Map();
     const entries = new Map();
     for (const object of objects) {
       if (object.parentNode?.namespaceURI !== omml.W_NS || object.parentNode.localName !== "r") continue;
       const ole = object.getElementsByTagNameNS(OLE_NS, "OLEObject")[0];
-      if (!ole || !/^Equation\.KSEE3$/i.test(ole.getAttribute("ProgID"))) continue;
+      if (!ole || !/^Equation\.(?:KSEE3|3|DSMT4)$/i.test(ole.getAttribute("ProgID"))) continue;
       entries.set(object, ole.getAttributeNS(REL_NS, "id"));
     }
-    const rels = zip.file("word/_rels/document.xml.rels");
+    const rels = zip.file(documentPart.replace(/([^/]+)$/, "_rels/$1.rels"));
     if (!entries.size || !rels) return equations;
     const relationships = omml.parseXml(await rels.async("string"));
     const targets = new Map();
     for (const relationship of relationships.getElementsByTagNameNS(PACKAGE_REL_NS, "Relationship")) {
       if (relationship.getAttribute("Type") !== REL_NS + "/oleObject" || relationship.getAttribute("TargetMode") === "External") continue;
       try {
-        const target = new URL(relationship.getAttribute("Target"), "https://docx.invalid/word/document.xml");
+        const target = new URL(relationship.getAttribute("Target"), "https://docx.invalid/" + documentPart);
         if (target.origin === "https://docx.invalid") targets.set(relationship.getAttribute("Id"), decodeURIComponent(target.pathname.slice(1)));
       } catch (_) { /* An invalid relationship cannot resolve to a document part. */ }
     }

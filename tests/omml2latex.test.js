@@ -87,3 +87,22 @@ test("a document.xml that is not well-formed is rejected, not serialised back as
   assert.throws(() => O.prepareDocumentXml(bad), /not well-formed/);
   assert.throws(() => O.extractEquations(bad), /not well-formed/);
 });
+
+test("standalone equation number embedded in a math run is separated without changing terms", () => {
+  const doc = "<w:document " + NS + "><w:body><w:p><m:oMath>" + r("x+y  (8)") + "</m:oMath></w:p></w:body></w:document>";
+  const eq = O.prepareDocumentXml(doc).equations[0];
+  assert.equal(eq.tag, "8");
+  assert.equal(eq.latex, "x+y");
+  assert.equal(one(r("f(8)")).latex, "f(8)");
+});
+
+test("multi-line display math and Office fallback branches stay compilable", () => {
+  const doc = "<w:document " + NS + ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:body><w:p>' +
+    '<mc:AlternateContent><mc:Choice Requires="m"><m:oMathPara><m:oMath>' + r("x=1") + "</m:oMath><m:oMath>" +
+    r("y=2") + "</m:oMath></m:oMathPara></mc:Choice><mc:Fallback><w:r><w:t>Placeholder</w:t></w:r></mc:Fallback></mc:AlternateContent>" +
+    "</w:p></w:body></w:document>";
+  const out = O.prepareDocumentXml(doc);
+  assert.equal(out.equations.length, 1);
+  assert.equal(out.equations[0].latex, "\\begin{gathered}x=1 \\\\ y=2\\end{gathered}");
+  assert.doesNotMatch(out.xml, /Placeholder/);
+});

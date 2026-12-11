@@ -17,7 +17,7 @@ const flag = (n) => args.includes("--" + n);
 const opt = (n, d) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i + 1] : d; };
 const APP = path.resolve(opt("app", path.join(__dirname, "..", "galleytex_studio.html")));
 const OUT = path.resolve(opt("out", "regression_out"));
-const inputs = args.filter((a, i) => !a.startsWith("--") && !["app", "out"].includes((args[i - 1] || "").replace(/^--/, "")));
+const inputs = args.filter((a, i) => !a.startsWith("--") && !["app", "out", "layout"].includes((args[i - 1] || "").replace(/^--/, "")));
 const targets = (inputs.length ? inputs : [path.join(__dirname, "..", "examples", "sample_manuscript.docx")]).flatMap((t) => fs.statSync(t).isDirectory() ? fs.readdirSync(t).filter((f) => /\.docx$/i.test(f)).map((f) => path.join(t, f)) : [t]);
 if (!targets.length) { console.error("no .docx files found"); process.exit(1); }
 
@@ -51,7 +51,9 @@ console.log("file,pages,latex_errors,sections,display_eq,inline_eq,tables,multir
   for (const docx of targets) {
     const dir = path.join(OUT, path.basename(docx, path.extname(docx)));
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-    const run = spawnSync(process.execPath, [path.join(__dirname, "headless_run.js"), APP, docx, dir], { encoding: "utf8" });
+    const layout = opt("layout", "");
+    const run = spawnSync(process.execPath, [path.join(__dirname, "headless_run.js"), APP, docx, dir,
+      ...(layout ? ["--layout", layout] : [])], { encoding: "utf8" });
     if (run.status !== 0 || !fs.existsSync(path.join(dir, "project.zip"))) {
       console.error(run.error?.message || run.stderr || `Conversion failed for ${path.basename(docx)}`);
       console.log(csv([path.basename(docx), ...Array(14).fill(""), "HEADLESS_FAILED"]));
@@ -70,7 +72,7 @@ console.log("file,pages,latex_errors,sections,display_eq,inline_eq,tables,multir
     }
     const kw = /\\keywords\{([\s\S]*?)\}\n/.exec(tex);
     console.log(csv([path.basename(docx), pages, errors, count(tex, /\\(?:sub)*section\{/g), count(tex, /\\begin\{equation\}/g) + count(tex, /\\\[\n/g), count(tex, /\$[^$\n]+\$/g),
-      count(tex, /\\begin\{(?:table|xltabular)\}/g), count(tex, /\\multirow/g), count(tex, /\\begin\{figure\}/g), count(tex, /\\fbox/g), count(tex, /\\cite\{/g), count(tex, /\\bibitem/g),
+      count(tex, /\\begin\{(?:table|xltabular)\}/g), count(tex, /\\multirow/g), count(tex, /\\begin\{figure\*?\}/g), count(tex, /\\fbox/g), count(tex, /\\cite\{/g), count(tex, /\\bibitem/g),
       kw ? kw[1].length : 0, summary.score, summary.warnings, status]));
   }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

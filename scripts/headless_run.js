@@ -2,7 +2,7 @@
 /*
  * Run galleytex_studio.html without a browser (jsdom) on one .docx and capture what the app produced.
  *
- *   node scripts/headless_run.js <app.html> <manuscript.docx> <outdir> [--conference "Name" --short "SHORT" --year 2025] [--lang en|zh]
+ *   node scripts/headless_run.js <app.html> <manuscript.docx> <outdir> [--conference "Name" --short "SHORT" --description "Description" --year 2026] [--lang en|zh] [--layout acmsmall|sigconf|manuscript]
  *
  * Writes to <outdir>:
  *   ui_report.json   title / authors / abstract / keywords / checklist / block labels as shown in the review panel
@@ -73,12 +73,20 @@ const val = (id) => (doc.getElementById(id) || {}).value || "";
 (async () => {
   await sleep(300);
   const set = (id, v) => { const el = doc.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new window.Event("input", { bubbles: true })); el.dispatchEvent(new window.Event("change", { bubbles: true })); } };
-  set("conferenceName", opt("conference", "Example International Conference on Research Software"));
-  set("conferenceShort", opt("short", "EXAMPLE 2025"));
-  set("conferenceYear", opt("year", "2025"));
-  set("conferenceDates", opt("dates", "November 21-23, 2025"));
-  set("conferenceLocation", opt("location", "Wuhan, China"));
-  set("conferenceIsbn", opt("isbn", "979-8-4007-0000-0/25/11"));
+  const layout = opt("layout", "");
+  if (layout) {
+    if (!["acmsmall", "sigconf", "manuscript"].includes(layout)) throw new Error("Unknown document layout: " + layout);
+    set("conferenceFormat", layout);
+  }
+  const venueOptions = {
+    conference: "conferenceName", short: "conferenceShort", description: "conferenceDescription",
+    year: "conferenceYear", dates: "conferenceDates", location: "conferenceLocation", isbn: "conferenceIsbn"
+  };
+  if (opt("conference") !== undefined && opt("conference") !== val("conferenceName")) set("conferenceDescription", "");
+  for (const [option, field] of Object.entries(venueOptions)) {
+    const value = opt(option);
+    if (value !== undefined) set(field, value);
+  }
   const saveBtn = doc.getElementById("saveConference"); if (saveBtn) saveBtn.click();
 
   const buf = fs.readFileSync(DOCX);
@@ -100,7 +108,7 @@ const val = (id) => (doc.getElementById(id) || {}).value || "";
     counts: { sections: text("sectionCount"), figures: text("figureCount"), tables: text("tableCount"), references: text("referenceCount") },
     checks: [...doc.querySelectorAll("#checkList .check-item")].map((n) => (n.classList.contains("warn") ? "! " : "✓ ") + n.textContent.trim().replace(/^[✓!]/, "")),
     title: val("titleInput"), abstract: val("abstractInput"), keywords: val("keywordsInput"),
-    authors: [...doc.querySelectorAll("#authorEditor .author-card")].map((card) => { const g = (f) => { const el = card.querySelector('[data-field="' + f + '"]'); return el ? (el.type === "checkbox" ? el.checked : el.value) : undefined; }; return { name: g("name"), email: g("email"), orcid: g("orcid"), institution: g("institution"), city: g("city"), country: g("country"), corresponding: g("corresponding") }; }),
+    authors: [...doc.querySelectorAll("#authorEditor .author-card")].map((card) => { const g = (f) => { const el = card.querySelector('[data-field="' + f + '"]'); return el ? (el.type === "checkbox" ? el.checked : el.value) : undefined; }; return { name: g("name"), email: g("email"), orcid: g("orcid"), department: g("department"), institution: g("institution"), city: g("city"), country: g("country"), corresponding: g("corresponding") }; }),
     blocks: [...doc.querySelectorAll("#contentEditor .content-block")].map((b) => { const label = b.querySelector("header b").textContent; const t = b.querySelector(".content-block-value").textContent.replace(/\s+/g, " ").trim(); return label + " | " + t.slice(0, 90) + (t.length > 90 ? "…" : ""); }),
   };
   fs.writeFileSync(path.join(OUT, "ui_report.json"), JSON.stringify(report, null, 2));

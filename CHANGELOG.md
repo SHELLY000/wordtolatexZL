@@ -4,9 +4,30 @@ All notable changes are recorded here. Every released version has a git tag (`vX
 deposit; `CITATION.cff` and the README badge carry the Zenodo *concept* DOI, which always resolves to the
 latest version and therefore does not change from release to release.
 
-## Unreleased
+## 0.4.0
+
+### Changed
+- Default to ACM sigconf with GAITDI 2026 in Beijing on December 18–20, 2026.
+  Store the editable conference description in venue settings and the LaTeX source.
+
+### Added
+- In the proofreading panel, edit converted equations or replace formula images and
+  selected numbered text equations with editable LaTeX. Keep recoverable numbering and
+  flag numbered paragraphs containing a mix of text and equation fragments.
+- In ACM sigconf, place wide figures and tables across both columns by default.
+  Per-object Auto, Single column and Full width settings are shared by the preview
+  and LaTeX export. Long tables can break across preview and TeX pages.
+- Read supported embedded MTEF v3 equation records from WPS and legacy Equation Editor
+  containers. Recognise OMML and supported legacy formulas in footnotes and endnotes.
+- Edit the department and institution separately. Author blocks in the browser preview
+  and ACM sigconf display the name, department, institution, city and country, and e-mail
+  in that order. Link valid ORCID iDs from names and link e-mails with `mailto:`.
+- Recognise an unstyled title immediately above a complete five-line author block,
+  including a title separated from the author's name by a Word line break.
 
 ### Fixed
+- Read each complete five-line author block as one record. Keep abbreviated institutions,
+  unfamiliar department names and linked e-mail addresses with their own author.
 - Link numeric citations by their source labels, including citation ranges with en dashes.
   Leave missing or ambiguous matches as text and report them in the proofreading checklist.
 - Require a successful XeLaTeX run and a readable PDF in the regression runner. The local

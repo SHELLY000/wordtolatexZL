@@ -214,7 +214,7 @@ Before mammoth sees the file, `preprocessDocx` opens the `.docx` with JSZip and 
 | `promoteBoldHeadings` | A paragraph that is ≥ 90 % bold, ≤ 100 characters, without trailing punctuation, and either numbered (`2.1`, `I.`, `A.`) or a known section name (*Introduction*, *References*, *Acknowledgements* …) becomes a heading, tagged *inferred from bold* |
 | Title scoring | The best candidate among the first 12 blocks (style, position, length, absence of affiliation words) |
 | Labelled blocks | *Abstract*, *Keywords* / *Index Terms* / *Key words*, *CCS Concepts* (and their Chinese equivalents), with stop conditions (next label, first heading, a table) and length caps (6 000 / 400 characters) so a missing label never swallows the body |
-| Front matter | Author lines are split into names, affiliation markers (superscripts, `*` `†` `‡` `§` `¶` `✉`), e-mails, ORCID iDs and affiliations; affiliations are split into institution / city / country with a country list; e-mails are matched to names |
+| Front matter | Author lines are split into names, affiliation markers (superscripts, `*` `†` `‡` `§` `¶` `✉`), e-mails, ORCID iDs and affiliations; affiliations are split into department, institution, city, and country; e-mails are matched to names |
 | Plain headings | Un-styled paragraphs such as `2 Related Work`, `2.1 Data`, `IV. Results` or `Conclusion` become headings |
 | Captions | `Fig. 1.` / `Figure 1:` / `Table 1:` / `TABLE I.` paragraphs (and their Chinese equivalents) adjacent to an image or table |
 | Images | Each image is classified as inline formula image, display formula image (numbered or short-and-wide) or figure |
@@ -226,7 +226,7 @@ Before mammoth sees the file, `preprocessDocx` opens the `.docx` with JSZip and 
 - **One block per top-level element** (heading, paragraph, equation, table, figure, caption, list, reference entry), each with a label, an index, a type selector and an editable area. Edits are batched (200 ms) and written back to the document model.
 - **Type selector** — heading level 1/2/3, paragraph, caption, reference entry. Retagging rebuilds the body.
 - **Equations** — shown as LaTeX source on a light-blue background; the preview re-renders with KaTeX as you type, memoised per formula. A formula KaTeX cannot parse is outlined in red in the preview with the error as tooltip, and counted in the checklist; its source stays visible.
-- **Author cards** — name, e-mail, ORCID (format and checksum validated), institution, city, country, corresponding flag; reorder / add / remove.
+- **Author cards** — name, ORCID (format and checksum validated), department, institution, city, country, e-mail, and corresponding flag; reorder / add / remove. The preview and ACM sigconf place the linked name, department, institution, city and country, and linked e-mail on separate lines when provided. The ACM single-column LaTeX formats use the title and contact layout defined by `acmart`.
 - **Checklist** (`updateChecks`) — 22 items covering metadata completeness, unconverted content, inferred headings, unmatched citations, missing countries and over-long fields; the *quality score* is the percentage of items passed (Appendix B).
 - **Interface language** — every label, message and checklist line is taken from `src/i18n.js` (`t(key, vars)`); static markup carries `data-i18n` attributes. Switching language redraws the panel without losing the manuscript or pending edits. The chart-placeholder text embedded in the body is fixed at recognition time in the language then active.
 
@@ -302,7 +302,7 @@ Equation object:
 node scripts/headless_run.js <app.html> <manuscript.docx> <outdir>
         [--conference "Name"] [--short "SHORT 2025"] [--year 2025]
         [--dates "November 21-23, 2025"] [--location "Wuhan, China"] [--isbn "979-8-…"]
-        [--lang en|zh]
+        [--description "Conference description"] [--layout acmsmall|sigconf|manuscript] [--lang en|zh]
 ```
 
 | Argument | Default |
@@ -310,14 +310,15 @@ node scripts/headless_run.js <app.html> <manuscript.docx> <outdir>
 | `app.html` | `galleytex_studio.html` next to the repository root |
 | `manuscript.docx` | `examples/sample_manuscript.docx` |
 | `outdir` | `./headless_out` |
-| `--conference`, `--short`, `--year`, `--dates`, `--location`, `--isbn` | example venue values |
+| `--conference`, `--short`, `--description`, `--year`, `--dates`, `--location`, `--isbn` | venue settings from the HTML |
+| `--layout` | `sigconf` (two columns), unless overridden |
 | `--lang` | `en` (default) or `zh`; language of the checklist and block labels in `ui_report.json` |
 
 Outputs in `outdir`:
 
 | File | Content |
 |---|---|
-| `ui_report.json` | `file`, `fileMeta`, `qualityScore`, `counts{sections, figures, tables, references}`, `checks[]` (prefixed `✓ ` / `! `), `title`, `abstract`, `keywords`, `authors[]` (`name, email, orcid, institution, city, country, corresponding`), `blocks[]` (`"<label> | <first 90 characters>"`) |
+| `ui_report.json` | `file`, `fileMeta`, `qualityScore`, `counts{sections, figures, tables, references}`, `checks[]` (prefixed `✓ ` / `! `), `title`, `abstract`, `keywords`, `authors[]` (`name, email, orcid, department, institution, city, country, corresponding`), `blocks[]` (`"<label> | <first 90 characters>"`) |
 | `preview.html` | The rendered preview pane |
 | `project.zip` | The exported LaTeX project |
 
@@ -374,13 +375,13 @@ The interface opens in English; the two-button language switch in the page heade
 
 ### 6.1 Step 1 — Import
 
-1. **Venue details** — fill in once: full conference name, short name (e.g. `GAITDI 2026`), year, dates (`June 03--05, 2026`), location, ISBN, `\setcopyright` value (`acmlicensed`, `acmcopyright`, `rightsretained`, `cc`, `none`) and whether page numbers are printed in the final version (`printfolios=true`). Values are saved automatically as you type; **Save now** saves explicitly, **Restore defaults** resets the form, and **Download venue settings** / **Import venue settings** export or import the settings as a JSON file — for machines where browser storage is blocked, or for sharing one configuration across an editorial team.
+1. **Venue details** opens with GAITDI 2026 in Beijing on December 18–20, 2026, and the **Two columns (sigconf)** layout. The description is editable and appears as a comment in the LaTeX source. Values are saved automatically as you type. **Restore defaults** reapplies the venue and layout. **Download venue settings** and **Import venue settings** transfer the configuration as JSON.
 2. **Upload the Word document** — drop or choose the `.docx` (at most 30 MB). Recognition takes a few seconds; the file card then shows the size and word count and a toast confirms that recognition finished.
 3. Click **Recognise and proofread**.
 
 ### 6.2 Step 2 — Proofread
 
-**Paper metadata** — check the title, the author cards (name, e-mail, ORCID, institution, city, country, *corresponding author* flag), the abstract, the keywords, the paper's DOI, and the CCS concepts (pick from the grouped list with a significance of 500 / 300 / 100, or paste the code generated by the ACM CCS tool under *Advanced*).
+**Paper metadata** — check the title, the author cards (name, ORCID, department, institution, city, country, e-mail, *corresponding author* flag), the abstract, the keywords, the paper's DOI, and the CCS concepts (pick from the grouped list with a significance of 500 / 300 / 100, or paste the code generated by the ACM CCS tool under *Advanced*).
 
 **Body proofreading** — every block is listed with a type label:
 

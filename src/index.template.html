@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="application-version" content="__VERSION__">
   <meta name="description" content="Upload a Word manuscript and convert it locally to LaTeX (equations, tables, figures, citations) in the ACM acmart template, with a paginated preview and block-by-block proofreading.">
   <title>GalleyTeX — Word to LaTeX manuscript typesetting</title>
   <style>
@@ -13,7 +14,7 @@ __STYLES__
   <header class="app-header">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">G</div>
-      <div><strong data-i18n="header.brand">GalleyTeX</strong><span data-i18n="header.tagline">Word → ACM LaTeX + PDF</span></div>
+      <div><strong><span data-i18n="header.brand">GalleyTeX</span> <small class="app-version">v__VERSION__</small></strong><span data-i18n="header.tagline">Word → ACM LaTeX + PDF</span></div>
     </div>
     <div class="header-right">
       <div class="privacy-pill"><span></span><em data-i18n="header.privacy">Processed locally — nothing is uploaded</em></div>
@@ -35,7 +36,7 @@ __STYLES__
         <span data-i18n="venue.format">Document layout</span>
         <select id="conferenceFormat">
           <option value="acmsmall" data-i18n="venue.format.acmsmall">Single column (acmsmall)</option>
-          <option value="sigconf" data-i18n="venue.format.sigconf">Two columns (sigconf)</option>
+          <option value="sigconf" selected data-i18n="venue.format.sigconf">Two columns (sigconf)</option>
           <option value="manuscript" data-i18n="venue.format.manuscript">Single-column review (manuscript)</option>
         </select>
       </label>
@@ -57,9 +58,10 @@ __STYLES__
           <summary><span><b data-i18n="venue.title">Venue details</b><small data-i18n="venue.hint">Saved as you type; reused for every manuscript</small></span><i>⌄</i></summary>
           <div class="conference-grid">
             <label class="wide"><span data-i18n="venue.name">Full conference name</span><input id="conferenceName" placeholder="Full conference title"></label>
+            <label class="wide"><span data-i18n="venue.description">Conference description</span><textarea id="conferenceDescription" rows="2"></textarea></label>
             <label><span data-i18n="venue.short">Short name</span><input id="conferenceShort" placeholder="Acronym '26"></label>
             <label><span data-i18n="venue.year">Year</span><input id="conferenceYear" inputmode="numeric" placeholder="2026"></label>
-            <label class="wide"><span data-i18n="venue.dates">Dates</span><input id="conferenceDates" placeholder="June 03--05, 2026"></label>
+            <label class="wide"><span data-i18n="venue.dates">Dates</span><input id="conferenceDates" placeholder="December 18-20, 2026"></label>
             <label class="wide"><span data-i18n="venue.location">Location</span><input id="conferenceLocation" placeholder="City, Country"></label>
             <label class="wide"><span data-i18n="venue.isbn">ISBN</span><input id="conferenceIsbn" placeholder="978-1-4503-XXXX-X/2026/06"></label>
             <label><span data-i18n="venue.copyright">Rights statement \setcopyright</span><select id="conferenceCopyright"><option value="acmlicensed">acmlicensed</option><option value="acmcopyright">acmcopyright</option><option value="rightsretained">rightsretained</option><option value="cc" data-i18n="venue.copyright.cc">cc (Creative Commons)</option><option value="none" data-i18n="venue.copyright.none">none (not published by ACM)</option></select></label>
@@ -77,7 +79,7 @@ __STYLES__
       </section>
 
       <section class="panel-section hidden" id="reviewPanel">
-        <div class="template-summary"><span id="templateClassBadge">ACM</span><div><b id="templateClassName">ACM manuscript single column (submission)</b><small id="templateMainName" data-i18n="template.mainName">Built-in acmart v2.20 · main.tex</small></div></div>
+        <div class="template-summary"><span id="templateClassBadge">ACM</span><div><b id="templateClassName">ACM sigconf two columns (final version)</b><small id="templateMainName" data-i18n="template.mainName">Built-in acmart v2.20 · main.tex</small></div></div>
         <div class="section-head"><h2 data-i18n="review.heading">Paper metadata</h2><span id="recognitionBadge" class="success-tag" data-i18n="review.recognised">Recognised</span></div>
         <label><span data-i18n="review.titleField">Title</span><textarea id="titleInput" rows="2" placeholder="Paper title"></textarea></label>
         <div class="author-section-head"><div><b data-i18n="review.authorsTitle">Authors and affiliations</b><small data-i18n="review.authorsHint">Check each author; set the corresponding author and ORCID</small></div><button id="addAuthor" type="button" data-i18n="review.addAuthor">＋ Add author</button></div>
@@ -109,7 +111,7 @@ __STYLES__
       </section>
 
       <section class="panel-section hidden" id="exportPanel">
-        <div class="section-head"><h2 data-i18n="export.heading">Export</h2><span class="format-tag" id="exportFormatTag">MANUSCRIPT · SINGLE COLUMN</span></div>
+        <div class="section-head"><h2 data-i18n="export.heading">Export</h2><span class="format-tag" id="exportFormatTag">SIGCONF · TWO COLUMNS</span></div>
         <button class="export-card primary" id="downloadProject"><span class="export-icon">ZIP</span><span><b data-i18n="export.projectTitle">Download the complete LaTeX project (ZIP)</b><small data-i18n="export.projectHint">main.tex, the acmart template, bibliography style, figures and notes</small></span></button>
         <button class="export-card" id="printPdf"><span class="export-icon">PDF</span><span><b data-i18n="export.pdfTitle">Generate a local PDF</b><small data-i18n="export.pdfHint">Opens the print dialog; choose “Save as PDF”</small></span></button>
         <label class="float-mode"><span data-i18n="export.floatMode">Figure and table placement</span><select id="floatMode"><option value="auto" data-i18n="export.float.auto">LaTeX-optimised (same or next page, within the section)</option><option value="here" data-i18n="export.float.here">Keep the Word position ([H])</option></select></label>
@@ -124,18 +126,18 @@ __STYLES__
 
     <section class="preview-shell" data-i18n-aria="aria.preview" aria-label="Typesetting preview">
       <div class="preview-toolbar">
-        <div><strong data-i18n="preview.title">Paginated template preview</strong><span id="previewLayoutLabel">Single column</span><span id="previewStatus">Waiting for a manuscript</span></div>
+        <div><strong data-i18n="preview.title">Paginated template preview</strong><span id="previewLayoutLabel">Two columns</span><span id="previewStatus">Waiting for a manuscript</span></div>
         <div class="zoom-controls"><button id="zoomOut" data-i18n-aria="preview.zoomOut" aria-label="Zoom out">−</button><span id="zoomValue">82%</span><button id="zoomIn" data-i18n-aria="preview.zoomIn" aria-label="Zoom in">＋</button></div>
       </div>
       <div class="preview-stage" id="previewStage">
         <div class="preview-pages" id="paginatedPreview"></div>
-        <article class="paper single-column source-paper" id="paper">
+        <article class="paper source-paper" id="paper">
           <div class="paper-running"><span>Conference’26, 2026</span><span>Author et al.</span></div>
           <header class="paper-front">
             <p class="paper-kicker">Proceedings of the Conference</p>
             <h1 id="paperTitle">Your Paper Title</h1>
             <div class="paper-authors" id="paperAuthors">
-              <div><b>Author Name</b><span>Institution</span><span>City, Country</span><span>author@example.com</span></div>
+              <div><b>Author Name</b><span>Department</span><span>Institution</span><span>City, Country</span><span><a href="mailto:author@example.com">author@example.com</a></span></div>
             </div>
             <section class="abstract-block"><h2>ABSTRACT</h2><p id="paperAbstract">Upload a Word manuscript to generate an ACM formatted preview.</p></section>
             <section class="ccs-block" id="paperCcsBlock" hidden><h2>CCS CONCEPTS</h2><p id="paperCcs"></p></section>
@@ -152,6 +154,20 @@ __STYLES__
       </div>
     </section>
   </main>
+
+  <dialog id="equationDialog" class="equation-dialog" aria-labelledby="equationDialogTitle">
+    <form id="equationForm">
+      <h2 id="equationDialogTitle" data-i18n="equation.title">Edit LaTeX equation</h2>
+      <label for="equationSource" data-i18n="equation.source">LaTeX formula</label>
+      <textarea id="equationSource" rows="5" required spellcheck="false" placeholder="\frac{a}{b}"></textarea>
+      <p data-i18n="equation.hint">Enter formula code. The existing equation number is kept when it can be identified.</p>
+      <div id="equationError" class="equation-error" role="alert"></div>
+      <div class="equation-actions">
+        <button type="button" id="cancelEquation" data-i18n="equation.cancel">Cancel</button>
+        <button type="submit" data-i18n="equation.apply">Apply formula</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script>

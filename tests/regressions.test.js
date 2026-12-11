@@ -14,7 +14,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
 const p = (text, style) => "<w:p>" + (style ? '<w:pPr><w:pStyle w:val="' + style + '"/></w:pPr>' : "") + '<w:r><w:t xml:space="preserve">' + text + "</w:t></w:r></w:p>";
-const drawing = (i) => '<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="' + i + '" name="pic' + i + '"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="' + i + '" name="pic' + i + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+const drawing = (i, width = 914400) => '<w:r><w:drawing><wp:inline><wp:extent cx="' + width + '" cy="914400"/><wp:docPr id="' + i + '" name="pic' + i + '"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="' + i + '" name="pic' + i + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
 const mr = (t) => "<m:r><m:t>" + t + "</m:t></m:r>";
 const cuberoot = "<m:oMath><m:rad><m:radPr><m:degHide m:val=\"0\"/></m:radPr><m:deg>" + mr("3") + "</m:deg><m:e>" + mr("x") + "</m:e></m:rad></m:oMath>";
 const numbered = "<w:p><m:oMathPara><m:oMath>" + mr("E=m") + "<m:sSup><m:e>" + mr("c") + "</m:e><m:sup>" + mr("2") + "</m:sup></m:sSup></m:oMath></m:oMathPara><w:r><w:tab/></w:r><w:r><w:t>(</w:t></w:r><w:r><w:t>1</w:t></w:r><w:r><w:t>)</w:t></w:r></w:p>";
@@ -45,8 +45,13 @@ const body = [
   p("Table 1. A table with a picture in it."),
   "<w:p>" + drawing(2) + "</w:p>",
   p("Fig. 1. The same picture again as a figure."),
-  "<w:p>" + drawing(3) + "</w:p>",
+  "<w:p>" + drawing(3, 5486400) + "</w:p>",
   p("Fig. 2. And a third copy."),
+  p("Table 2. Wide model results."),
+  '<w:tbl><w:tblPr><w:tblW w:w="8640" w:type="dxa"/></w:tblPr><w:tblGrid>' +
+    '<w:gridCol w:w="1440"/>'.repeat(6) + '</w:tblGrid><w:tr>' +
+    Array.from({ length: 6 }, (_, i) => "<w:tc>" + p("Estimate " + (i + 1)) + "</w:tc>").join("") +
+    "</w:tr></w:tbl>",
   p("3 References", "Heading1"),
   p("[3] Lee, C. 2022. Third paper. Journal."),
   p("[1] Smith, A. 2020. First paper. Journal."),
@@ -71,7 +76,7 @@ test("regressions: escaping, citation linking, equation numbers, table images, f
   const app = path.join(tmp, "app.html"), docx = path.join(tmp, "regressions.docx");
   await makeDocx(docx);
   execFileSync(process.execPath, [path.join(root, "scripts", "build.js"), app], { stdio: "inherit" });
-  execFileSync(process.execPath, [path.join(root, "scripts", "headless_run.js"), app, docx, tmp], { stdio: "inherit", timeout: 240000 });
+  execFileSync(process.execPath, [path.join(root, "scripts", "headless_run.js"), app, docx, tmp, "--layout", "acmsmall"], { stdio: "inherit", timeout: 240000 });
   const report = JSON.parse(fs.readFileSync(path.join(tmp, "ui_report.json"), "utf8"));
   const zip = await NodeZip.loadAsync(fs.readFileSync(path.join(tmp, "project.zip")));
   const tex = await zip.file("main.tex").async("string");
@@ -96,6 +101,7 @@ test("regressions: escaping, citation linking, equation numbers, table images, f
   assert.ok(eq, "numbered equation block present");
   assert.doesNotMatch(eq, /\(1\)/);
   assert.match(tex, /\\begin\{equation\}\\tag\{1\}\\label\{eq:1\}/);
+  assert.match(tex, /\\def\\theHequation\{galleytex\.eq:1\}/);
   // image in a table cell is kept, sized to the cell, without a float environment
   assert.match(tex, /Row & \\includegraphics\[width=\\linewidth,height=[\d.]+pt,keepaspectratio\]\{figures\/word-figure-01\.png\}/);
   assert.ok(report.checks.some((c) => /inside table cells/.test(c)), "checklist mentions the table image");
@@ -103,6 +109,17 @@ test("regressions: escaping, citation linking, equation numbers, table images, f
   assert.deepEqual(Object.keys(zip.files).filter((f) => /^figures\/.+/.test(f)), ["figures/word-figure-01.png"]);
   assert.match(tex, /\\label\{fig:word-figure-01\}/);
   assert.match(tex, /\\label\{fig:word-figure-01-2\}/);
+  assert.doesNotMatch(tex, /\\begin\{(?:figure|table)\*\}/, "single-column export does not create spanning floats");
+  const twoColumns = path.join(tmp, "sigconf");
+  execFileSync(process.execPath, [path.join(root, "scripts", "headless_run.js"), app, docx, twoColumns, "--layout", "sigconf"],
+    { stdio: "inherit", timeout: 240000 });
+  const sigconf = await NodeZip.loadAsync(fs.readFileSync(path.join(twoColumns, "project.zip")));
+  const sigconfTex = await sigconf.file("main.tex").async("string");
+  assert.match(sigconfTex, /\\documentclass\[sigconf\]\{acmart\}/);
+  assert.match(sigconfTex, /\\begin\{figure\}\[!htbp\][\s\S]*?same picture again/);
+  assert.match(sigconfTex, /\\begin\{figure\*\}\[!tp\][\s\S]*?\\includegraphics\[width=\\textwidth/);
+  assert.match(sigconfTex, /\\begin\{table\*\}\[!tp\]\s*\\caption\{Wide model results\.\}/);
+
   // abstract goes through texText: bare URLs are wrapped
   assert.match(tex, /\\url\{https:\/\/example\.org\/x\}/);
   // A leading Word break cannot emit a standalone LaTeX line break. Nested tables stay inline.

@@ -186,7 +186,10 @@
   function conv(el, ctx) {
     ctx = ctx || {};
     switch (el.localName) {
-      case "oMathPara": return kids(el, "oMath").map((m) => convChildren(m, ctx)).join(" \\\\ ");
+      case "oMathPara": {
+        const lines = kids(el, "oMath").map((m) => convChildren(m, ctx)).filter(Boolean);
+        return lines.length > 1 ? "\\begin{gathered}" + lines.join(" \\\\ ") + "\\end{gathered}" : lines.join("");
+      }
       case "oMath": case "e": case "sub": case "sup": case "num": case "den": case "deg": case "lim": case "fName": case "box":
         return convChildren(el, ctx);
       case "r": return runToLatex(el, ctx);
@@ -292,7 +295,7 @@
       for (let c = n.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1) continue;
         if (legacyEquations?.has(c) || (isM(c) && (c.localName === "oMathPara" || c.localName === "oMath"))) out.push(c);
-        else if (!isM(c)) walk(c);
+        else if (!isM(c) && !(isW(c) && c.localName === "p")) walk(c);
       }
     })(wP);
     return out;
@@ -302,12 +305,47 @@
     (function walk(n) {
       for (let c = n.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1 || mathNodes.includes(c) || isM(c)) continue;
-        if (c.localName === "t") t += c.textContent; else walk(c);
+        if (c.localName === "t") t += c.textContent; else if (!(isW(c) && c.localName === "p")) walk(c);
       }
     })(wP);
     return t;
   }
   const EQNUM_RE = /^\s*[\(（]\s*([0-9]+[a-z]?(?:[.\-][0-9]+)?)\s*[\)）]\s*$/;
+  // A spaced number at the end of a standalone equation may be part of the
+  // math object rather than the surrounding Word text. Recognise only this
+  // explicit spacing convention and leave the summand/operands untouched.
+  function embeddedNumber(node) {
+    const source = [...node.getElementsByTagNameNS(M_NS, "t")].map((t) => t.textContent).join("");
+    const match = /\s{2,}[(（]\s*([0-9]{1,4}[a-z]?(?:[.-][0-9]+)?)\s*[)）]\s*$/.exec(source);
+    if (!match) return null;
+    const clone = node.cloneNode(true);
+    const texts = [...clone.getElementsByTagNameNS(M_NS, "t")].reverse();
+    // Do not strip what might be a numeric subscript, limit or denominator.
+    let end = texts.find((text) => text.textContent.trim());
+    for (let p = end?.parentNode; p && p !== clone; p = p.parentNode) {
+      if (isM(p) && /^(sub|sup|num|den|deg|lim|mr)$/.test(p.localName)) return null;
+    }
+    let remaining = match[0].length;
+    for (const t of texts) {
+      const count = Math.min(remaining, t.textContent.length);
+      if (count) t.textContent = t.textContent.slice(0, -count);
+      remaining -= count;
+      if (!remaining) break;
+    }
+    return { clone, tag: match[1] };
+  }
+
+  function selectFormulaAlternatives(doc, legacyEquations) {
+    const ns = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    for (const holder of [...doc.getElementsByTagNameNS(ns, "AlternateContent")].reverse()) {
+      const branches = [...holder.children];
+      const native = branches.find((branch) => branch.getElementsByTagNameNS(M_NS, "oMath").length);
+      const embedded = branches.find((branch) => [...branch.getElementsByTagNameNS(W_NS, "object")].some((object) => legacyEquations?.has(object)));
+      const use = native || embedded;
+      if (use) holder.replaceWith(...use.childNodes);
+    }
+  }
+
   let counter = 0;
   function convertParagraph(wP, legacyEquations) {
     const nodes = mathNodesOf(wP, legacyEquations);
@@ -319,8 +357,11 @@
     return nodes.map((node) => {
       // equations inside table cells are always set inline: \[ \] inside a tabular cell breaks the row layout
       const display = !inTableCell && (node.localName === "oMathPara" || numbered || paraIsMathOnly);
-      const latex = legacyEquations?.get(node) ?? ommlToLatex(node);
-      return { id: ++counter, node, latex, display, tag: numbered ? rest.match(EQNUM_RE)[1] : null };
+      const nativeNumber = display && paraIsMathOnly && isM(node) ? embeddedNumber(node) : null;
+      const latex = legacyEquations?.get(node) ?? ommlToLatex(nativeNumber?.clone || node);
+      const review = !numbered && /[=≈≥≤]/.test(rest) && /[(（]\s*\d+[a-z]?\s*[)）]\s*$/i.test(rest);
+      return { id: ++counter, node, latex, display, tag: numbered ? rest.match(EQNUM_RE)[1] : nativeNumber?.tag || null,
+        outsideTag: numbered, review };
     });
   }
   function wrapLatex(eq) {
@@ -361,19 +402,20 @@
     return prepareDocument(parseXml(documentXml));
   }
 
-  function prepareDocument(doc, legacyEquations) {
-    counter = 0;
+  function prepareDocument(doc, legacyEquations, startId = 0) {
+    counter = startId;
+    selectFormulaAlternatives(doc, legacyEquations);
     const equations = [];
     for (const p of paragraphsOf(doc)) {
       const eqs = convertParagraph(p, legacyEquations);
       for (const e of eqs) {
-        equations.push({ id: e.id, latex: e.latex, display: e.display, tag: e.tag, wrapped: wrapLatex(e) });
+        equations.push({ id: e.id, latex: e.latex, display: e.display, tag: e.tag, review: e.review, wrapped: wrapLatex(e) });
         const t = doc.createElementNS(W_NS, "w:t");
         t.setAttribute("xml:space", "preserve");
         t.appendChild(doc.createTextNode("\uE000EQ" + e.id + "\uE000"));
         // A numbered equation: the paragraph's whole non-math text is just "(1)" (that is what set `tag`), but Word usually splits it
         // over several runs ("(", "1", ")", a tab, or a SEQ field), so drop every plain run outside the math rather than looking for one that matches.
-        if (e.tag) {
+        if (e.outsideTag) {
           for (const w of Array.from(p.getElementsByTagNameNS(W_NS, "r"))) { if (!insideMath(w) && isPlainTextRun(w)) w.parentNode.removeChild(w); }
         }
         const parent = e.node.parentNode;

@@ -8,6 +8,8 @@
   let toastTimer;
 
   const COPYRIGHT_OPTIONS = ["acmlicensed", "acmcopyright", "rightsretained", "cc", "none"];
+  const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+  const EMAIL_ADDRESS_RE = new RegExp("^(?:" + EMAIL_RE.source + ")$");
   const ccsStorageKey = "ei-typesetter-ccs-v1";
   // Conference-relevant subset of the ACM CCS 2012 taxonomy (ids/labels taken from the official SKOS file).
   const CCS_OPTIONS = [
@@ -75,9 +77,10 @@
   const CONFERENCE_DEFAULTS = {
     name: "International Conference on Implementing Generative AI for Telecommunication and Digital Innovation 2026",
     shortName: "GAITDI 2026",
+    description: "An international conference on applying generative AI to telecommunication and digital innovation",
     year: "2026",
-    dates: "", location: "", isbn: "",
-    format: "acmsmall", copyright: "acmlicensed", folios: false
+    dates: "December 18-20, 2026", location: "Beijing, China", isbn: "",
+    format: "sigconf", copyright: "acmlicensed", folios: false
   };
   // Unicode characters that Word users type directly and that pdflatex rejects (xelatex silently drops the glyph).
   const TEX_SYMBOLS = {
@@ -100,7 +103,7 @@
   const I18N = GalleyTeXI18N, t = I18N.t;
   I18N.setLanguage(I18N.detect());
   I18N.apply(document);
-  const state = { step: "import", file: null, templateFile: { name: "built-in acmart template" }, templateText: "", templateZip: null, templateEntries: [], templateMainPath: "main.tex", templateType: "acm", fixedAssetsPromise: null, conference: {}, sourceHtml: "", bodyHtml: "", renderedBodyHtml: "", bodyStatsCache: null, zoom: 82, metadata: {}, authors: [], equations: [], charts: 0, oleObjects: 0, equationsDropped: 0, mathErrors: 0, citeStats: null, floatMode: "auto" };
+  const state = { step: "import", file: null, templateFile: { name: "built-in acmart template" }, templateText: "", templateZip: null, templateEntries: [], templateMainPath: "main.tex", templateType: "acm", fixedAssetsPromise: null, conference: {}, sourceHtml: "", bodyHtml: "", renderedBodyHtml: "", bodyStatsCache: null, zoom: 82, metadata: {}, authors: [], charts: 0, oleObjects: 0, equationsDropped: 0, mathErrors: 0, citeStats: null, floatMode: "auto" };
   const els = {
     fileInput: $("fileInput"), dropZone: $("dropZone"), fileCard: $("fileCard"), fileName: $("fileName"), fileMeta: $("fileMeta"),
     emptyNotice: $("emptyNotice"), next: $("nextBtn"), back: $("backBtn"), paper: $("paper"), body: $("paperBody"),
@@ -124,17 +127,24 @@
   $("saveConference").addEventListener("click", () => saveConferenceSettings(true));
   $("exportConference").addEventListener("click", exportConferenceSettings);
   $("resetConference").addEventListener("click", () => {
+    flushContentEdit();
     state.conference = Object.assign({}, CONFERENCE_DEFAULTS);
     fillConferenceForm(state.conference);
     saveConferenceSettings(false);
     applyFixedTemplate(); updatePreview();
+    if (state.bodyHtml) renderContentEditor();
     setSaveState("venue.state.restored", { short: CONFERENCE_DEFAULTS.shortName });
     showToast(t("venue.toast.restored"));
   });
   $("importConferenceInput").addEventListener("change", importConferenceSettings);
-  ["conferenceName", "conferenceShort", "conferenceYear", "conferenceDates", "conferenceLocation", "conferenceIsbn", "conferenceFormat", "conferenceCopyright", "conferenceFolios"].forEach((id) => ["input", "change"].forEach((type) => $(id).addEventListener(type, () => {
+  ["conferenceName", "conferenceShort", "conferenceDescription", "conferenceYear", "conferenceDates", "conferenceLocation", "conferenceIsbn", "conferenceFormat", "conferenceCopyright", "conferenceFolios"].forEach((id) => ["input", "change"].forEach((type) => $(id).addEventListener(type, () => {
+    const oldFormat = conferenceFormat();
     state.conference = readConferenceForm();
     saveConferenceSettings(false);
+    if (conferenceFormat() !== oldFormat && state.bodyHtml) {
+      flushContentEdit();
+      renderContentEditor();
+    }
     applyFixedTemplate();
     updatePreview();
   })));
@@ -155,7 +165,17 @@
   $("authorEditor").addEventListener("change", handleAuthorEdit);
   $("authorEditor").addEventListener("click", handleAuthorAction);
   $("contentEditor").addEventListener("input", scheduleContentEdit);
-  $("contentEditor").addEventListener("change", (event) => { if (event.target.classList.contains("block-type")) retagBlock(event.target); });
+  $("contentEditor").addEventListener("change", (event) => {
+    if (event.target.classList.contains("block-type")) retagBlock(event.target);
+    if (event.target.matches("[data-float-target]")) changeFloatWidth(event.target);
+  });
+  $("contentEditor").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-formula-target]");
+    if (button) openEquationEditor(button);
+  });
+  $("equationForm").addEventListener("submit", applyEquationEdit);
+  $("cancelEquation").addEventListener("click", () => $("equationDialog").close());
+  $("equationDialog").addEventListener("close", () => { equationTarget = null; });
   if ($("floatMode")) $("floatMode").addEventListener("change", (event) => { state.floatMode = event.target.value; });
   document.querySelectorAll(".lang-switch button").forEach((button) => button.addEventListener("click", () => switchLanguage(button.dataset.lang)));
   markLanguageSwitch();
@@ -201,14 +221,16 @@
     const year = /^\d{4}$/.test(info.year || "") ? info.year : "";
     const name = texEscape(info.name || "Conference information to be supplied");
     const shortName = texEscape(info.shortName || "Conference");
+    const description = texEscape(String(info.description || "").replace(/\s+/g, " ").trim());
     const dates = texEscape(info.dates || "");
     const location = texEscape(info.location || "");
     const doi = texEscape(cleanDoi(els.doi && els.doi.value));
     const rights = ["\\setcopyright{" + conferenceCopyright() + "}"];
     if (year) rights.push("\\copyrightyear{" + year + "}", "\\acmYear{" + year + "}");
     if (doi) rights.push("\\acmDOI{" + doi + "}");
+    if (description) rights.push("% Conference description: " + description);
     rights.push("\\acmConference[" + shortName + "]{" + name + "}{" + dates + "}{" + location + "}");
-    if (info.isbn) rights.push("\\acmISBN{" + texEscape(info.isbn) + "}");
+    rights.push("\\acmISBN{" + texEscape(info.isbn || "") + "}");
     if (format !== "manuscript" && info.folios) rights.push("\\settopmatter{printfolios=true}");
     const classOptions = format === "manuscript" ? "manuscript,screen,review" : format;
     return String.raw`\documentclass[${classOptions}]{acmart}
@@ -266,7 +288,7 @@ ${rights.join("\n")}
   }
 
   function readConferenceForm() {
-    return { name: $("conferenceName").value.trim(), shortName: $("conferenceShort").value.trim(), year: $("conferenceYear").value.trim(), dates: $("conferenceDates").value.trim(), location: $("conferenceLocation").value.trim(), isbn: $("conferenceIsbn").value.trim(), format: $("conferenceFormat").value, copyright: $("conferenceCopyright").value, folios: $("conferenceFolios").checked };
+    return { name: $("conferenceName").value.trim(), shortName: $("conferenceShort").value.trim(), description: $("conferenceDescription").value.trim(), year: $("conferenceYear").value.trim(), dates: $("conferenceDates").value.trim(), location: $("conferenceLocation").value.trim(), isbn: $("conferenceIsbn").value.trim(), format: $("conferenceFormat").value, copyright: $("conferenceCopyright").value, folios: $("conferenceFolios").checked };
   }
 
   function loadConferenceSettings() {
@@ -277,7 +299,7 @@ ${rights.join("\n")}
       if (localStorage.getItem(probeKey) !== probeValue) throw new Error("storage unavailable");
       localStorage.removeItem(probeKey);
       const stored = JSON.parse(localStorage.getItem(conferenceStorageKey) || "null");
-      state.conference = Object.assign({}, CONFERENCE_DEFAULTS, stored || {});
+      state.conference = stored ? { ...CONFERENCE_DEFAULTS, description: "", ...stored } : { ...CONFERENCE_DEFAULTS };
       fillConferenceForm(state.conference);
       setSaveState(stored ? "venue.state.loaded" : "venue.state.defaults");
     } catch (_) {
@@ -289,7 +311,7 @@ ${rights.join("\n")}
   }
 
   function fillConferenceForm(info) {
-    const map = { conferenceName: "name", conferenceShort: "shortName", conferenceYear: "year", conferenceDates: "dates", conferenceLocation: "location", conferenceIsbn: "isbn" };
+    const map = { conferenceName: "name", conferenceShort: "shortName", conferenceDescription: "description", conferenceYear: "year", conferenceDates: "dates", conferenceLocation: "location", conferenceIsbn: "isbn" };
     Object.entries(map).forEach(([id, key]) => { $(id).value = info[key] || ""; });
     $("conferenceFormat").value = validConferenceFormat(info.format);
     $("conferenceCopyright").value = COPYRIGHT_OPTIONS.includes(info.copyright) ? info.copyright : "acmlicensed";
@@ -334,9 +356,11 @@ ${rights.join("\n")}
       const payload = JSON.parse(await file.text());
       const info = payload && payload.format === "ei-typesetter-conference" ? payload.conference : payload;
       if (!info || typeof info !== "object" || Array.isArray(info)) throw new Error("invalid");
-      state.conference = { name: String(info.name || ""), shortName: String(info.shortName || ""), year: String(info.year || ""), dates: String(info.dates || ""), location: String(info.location || ""), isbn: String(info.isbn || ""), format: validConferenceFormat(info.format), copyright: COPYRIGHT_OPTIONS.includes(info.copyright) ? info.copyright : "acmlicensed", folios: !!info.folios };
+      state.conference = { name: String(info.name || ""), shortName: String(info.shortName || ""), description: String(info.description || ""), year: String(info.year || ""), dates: String(info.dates || ""), location: String(info.location || ""), isbn: String(info.isbn || ""), format: validConferenceFormat(info.format), copyright: COPYRIGHT_OPTIONS.includes(info.copyright) ? info.copyright : "acmlicensed", folios: !!info.folios };
       fillConferenceForm(state.conference);
       const stored = saveConferenceSettings(false);
+      flushContentEdit();
+      if (state.bodyHtml) renderContentEditor();
       setSaveState(stored ? "venue.state.imported" : "venue.state.importedNoStorage");
       applyFixedTemplate(); updatePreview();
       showToast(t("venue.toast.imported"));
@@ -408,7 +432,7 @@ ${rights.join("\n")}
           return measureImage(src).then((size) => ({ src, "data-w": String(size.width), "data-h": String(size.height) }));
         }))
       });
-      state.equations = pre.equations; state.charts = pre.charts; state.oleObjects = pre.oleObjects; state.equationsDropped = pre.failed;
+      state.charts = pre.charts; state.oleObjects = pre.oleObjects; state.equationsDropped = pre.failed;
       state.sourceHtml = cleanHtml(restorePlaceholders(inlineFootnotes(result.value), pre));
       const parsed = parseAcademicDocument(state.sourceHtml, file.name);
       state.bodyHtml = parsed.bodyHtml;
@@ -455,21 +479,34 @@ ${rights.join("\n")}
       const objectCount = (xml.match(objectTag) || []).length;
       const mathCount = (xml.match(mathTag) || []).length;
       out.oleObjects = objectCount;
-      if (mathCount || objectCount) {
+      try {
+        const doc = OMML2LaTeX.parseXml(xml);
+        GalleyTeXFloats.markDimensions(doc);
+        const objects = Array.from(doc.getElementsByTagNameNS(W_NS, "object"));
+        const legacyEquations = await WpsEquations.readDocument(zip, objects).catch((error) => {
+          console.warn("Could not read embedded equations:", error.message);
+          return new Map();
+        });
+        const prepared = OMML2LaTeX.prepareDocument(doc, legacyEquations);
+        xml = prepared.xml;
+        out.equations = prepared.equations;
+        out.oleObjects = objects.filter((object) => object.isConnected).length;
+      } catch (error) { console.error("Equation conversion failed", error); out.failed = mathCount; }
+      // Footnotes and endnotes have their own relationship files and must use distinct IDs.
+      for (const part of ["word/footnotes.xml", "word/endnotes.xml"]) {
+        const notesEntry = zip.file(part);
+        if (!notesEntry) continue;
         try {
-          const doc = OMML2LaTeX.parseXml(xml);
-          const objects = Array.from(doc.getElementsByTagNameNS(W_NS, "object"));
-          const legacyEquations = await WpsEquations.readDocument(zip, objects).catch((error) => {
-            console.warn("Could not read embedded equations:", error.message);
-            return new Map();
-          });
-          if (mathCount || legacyEquations.size) {
-            const prepared = OMML2LaTeX.prepareDocument(doc, legacyEquations);
-            xml = prepared.xml;
-            out.equations = prepared.equations;
-          }
-          out.oleObjects = objects.filter((object) => object.parentNode !== null).length;
-        } catch (error) { console.error("Equation conversion failed", error); out.failed = mathCount; }
+          const doc = OMML2LaTeX.parseXml(await notesEntry.async("string"));
+          const objects = [...doc.getElementsByTagNameNS(W_NS, "object")];
+          const legacy = await WpsEquations.readDocument(zip, objects, part);
+          const prepared = OMML2LaTeX.prepareDocument(doc, legacy, out.equations.at(-1)?.id || 0);
+          out.equations.push(...prepared.equations);
+          out.oleObjects += objects.filter((object) => object.isConnected).length;
+          zip.file(part, prepared.xml);
+        } catch (error) {
+          console.warn("Could not read equations in", part, error);
+        }
       }
       const stylesEntry = zip.file("word/styles.xml");
       if (stylesEntry) out.styleMap = styleMapFromStyles(await stylesEntry.async("string"));
@@ -520,7 +557,7 @@ ${rights.join("\n")}
     (pre.equations || []).forEach((e) => { byId[e.id] = e; });
     html = html.replace(OMML2LaTeX.PLACEHOLDER_RE, (m, id) => {
       const e = byId[id]; if (!e) return "";
-      return '<span class="math" data-eq="' + id + '" data-display="' + (e.display ? "1" : "0") + '"' + (e.tag ? ' data-tag="' + escapeHtml(e.tag) + '"' : "") + ">" + escapeHtml(e.latex) + "</span>";
+      return '<span class="math" data-eq="' + id + '" data-display="' + (e.display ? "1" : "0") + '"' + (e.tag ? ' data-tag="' + escapeHtml(e.tag) + '"' : "") + (e.review ? ' data-math-review="1"' : "") + ">" + escapeHtml(e.latex) + "</span>";
     });
     html = html.replace(CHART_PLACEHOLDER_RE, (m, n) => '<span class="placeholder-chart" data-kind="chart">' + escapeHtml(t("block.chartPlaceholder", { n })) + '</span>');
     return html;
@@ -642,7 +679,7 @@ ${rights.join("\n")}
     doc.querySelectorAll("script,style,iframe,object,embed").forEach((node) => node.remove());
     doc.querySelectorAll("*").forEach((node) => {
       [...node.attributes].forEach((attr) => {
-        const allowed = ["href", "src", "alt", "colspan", "rowspan", "class", "data-w", "data-h", "data-eq", "data-display", "data-tag", "data-kind", "data-src"];
+        const allowed = ["href", "src", "alt", "colspan", "rowspan", "class", "data-w", "data-h", "data-eq", "data-display", "data-tag", "data-kind", "data-src", "data-placed-width", "data-span", "data-math-review"];
         if (!allowed.includes(attr.name) || (/^javascript:/i.test(attr.value))) node.removeAttribute(attr.name);
       });
     });
@@ -652,6 +689,7 @@ ${rights.join("\n")}
   function parseAcademicDocument(html, filename) {
     const wrap = document.createElement("div");
     wrap.innerHTML = html;
+    GalleyTeXFloats.readDimensions(wrap);
     unwrapLayoutTables(wrap);
     splitLabelledBreaks(wrap);
     fixRunInHeadings(wrap);
@@ -667,19 +705,20 @@ ${rights.join("\n")}
       if (/@|doi\s*:|university|college|institute|department|大学|学院|研究院/i.test(text)) score -= 16;
       return { node, text, score };
     }).filter((item) => item.text.length > 4 && item.text.length < 320).sort((a, b) => b.score - a.score);
-    const bestTitle = titleCandidates[0];
-    let titleNode = bestTitle && bestTitle.score > 5 ? bestTitle.node : null;
-    const title = titleNode ? titleNode.textContent.trim() : filename.replace(/\.docx$/i, "");
     const KEYWORDS_RE = /^(keywords?|index terms?|关键词|key words)\s*[:：.—-]?\s*/i;
     const CCS_RE = /^ccs\s*concepts?\s*[:：.—-]?\s*/i;
     const abstractData = extractLabeledBlock(nodes, /^(abstract|摘要)\s*[:：.—-]?\s*/i, /^(keywords?|index terms?|关键词|key words|ccs\s*concepts?)\s*[:：.—-]?\s*/i, false, 6000);
     const ccsData = extractLabeledBlock(nodes, CCS_RE, KEYWORDS_RE, true, 400);
     const keywordData = extractLabeledBlock(nodes, KEYWORDS_RE, /^(\d+(\.\d+)*[.)]?\s+|[IVX]+[.)]\s+)?(introduction|引言|background|背景)\b/i, true, 400);
+    const abstractFound = abstractData.startIndex >= 0;
+    const orderedTitle = titleAboveOrderedAuthors(nodes, abstractFound ? abstractData.startIndex : nodes.length);
+    const bestTitle = titleCandidates[0];
+    const titleNode = orderedTitle?.node || (bestTitle && bestTitle.score > 5 ? bestTitle.node : null);
+    const title = orderedTitle?.text || (titleNode ? titleNode.textContent.trim() : filename.replace(/\.docx$/i, ""));
     const titleIndex = titleNode ? nodes.indexOf(titleNode) : -1;
     const frontStart = titleIndex + 1;
-    const abstractFound = abstractData.startIndex >= 0;
     const frontEnd = abstractFound ? abstractData.startIndex : findFrontMatterEnd(nodes, frontStart);
-    const frontLines = frontMatterLines(nodes, frontStart, frontEnd);
+    const frontLines = orderedTitle ? frontMatterLines(nodes, titleIndex, frontEnd).slice(1) : frontMatterLines(nodes, frontStart, frontEnd);
     const authorRecords = assembleAuthors(frontLines);
     const remove = new Set();
     if (titleNode) remove.add(titleNode);
@@ -769,7 +808,8 @@ ${rights.join("\n")}
       const textBesides = blockText.replace(EQUATION_NUMBER_RE, "").trim();
       const imagesInBlock = block ? block.querySelectorAll("img").length : 1;
       if (img.closest("td,th,li")) { img.classList.add("img-inline"); return; } // mammoth wraps cell content in <p>, so test the ancestor, not `block`
-      if (block && block.tagName === "P" && imagesInBlock === 1 && textBesides) { img.classList.add("img-inline"); return; }
+      const vectorPreview = /^data:image\/(?:x-)?(?:wmf|emf)[;,]/i.test(img.getAttribute("src") || "");
+      if (block && block.tagName === "P" && textBesides && (imagesInBlock === 1 || vectorPreview)) { img.classList.add("img-inline"); return; }
       if (block && block.tagName === "P" && !textBesides) {
         const hasCaption = isCaptionNode(block.nextElementSibling, CAPTION_RE) || isCaptionNode(block.previousElementSibling, CAPTION_RE);
         const numbered = EQUATION_NUMBER_RE.test(blockText);
@@ -811,6 +851,8 @@ ${rights.join("\n")}
       html,
       unsupportedImages: [...wrap.querySelectorAll("img")].filter((img) => /^data:image\/(x-emf|x-wmf|emf|wmf|gif|bmp|tiff)/i.test(img.src)).length,
       tableImages: wrap.querySelectorAll("table img").length,
+      equations: wrap.querySelectorAll("span.math").length,
+      equationReview: [...wrap.querySelectorAll("p")].filter(hasTextFormula).length,
       cjk: cjkCount(wrap.textContent)
     };
     return state.bodyStatsCache;
@@ -857,10 +899,10 @@ ${rights.join("\n")}
   // ---------------------------------------------------------------------------
   // Front matter (authors / affiliations / e-mails / ORCID) recognition
   // ---------------------------------------------------------------------------
-  const AFFILIATION_RE = /(universit|college|institut|laborator|\bschool\b|department|\bdept\b|faculty|academy|\bcent(?:er|re)\b|hospital|corporation|\bcompany\b|co\.,?\s*ltd|\binc\.|\bgroup\b|大学|学院|研究院|研究所|实验室|中心|医院|公司|学校)/i;
+  const AFFILIATION_RE = /(universit|college|institut|laborator|\bschool\b|department|\bdept\b|faculty|academy|\bcent(?:er|re)\b|hospital|corporation|\bcompany\b|co\.,?\s*ltd|\binc\.|\bgroup\b|大学|学院|学系|研究院|研究所|实验室|中心|医院|公司|学校)/i;
+  const DEPARTMENT_RE = /^(?:department|dept\.?|faculty|division|school of|college of|lab(?:oratory)?|cent(?:er|re))\b|(?:\bdepartment|学院|学系|实验室|研究中心)$/i;
   const ADDRESS_RE = /(\b\d{5,6}\b|\b(?:road|street|avenue|rd\.|st\.|ave\.|p\.?\s?o\.?\s?box)\b|\b(?:china|p\.?\s?r\.?\s?china|usa|u\.s\.a\.?|united states|united kingdom|uk|germany|france|japan|korea|india|italy|spain|canada|australia|singapore|taiwan|hong kong|macau|malaysia|thailand|vietnam|indonesia|pakistan|iran|turkey|brazil|mexico|russia|netherlands|sweden|switzerland|belgium|austria|poland|egypt|saudi arabia|uae|new zealand|ireland|norway|denmark|finland|portugal|greece|israel|south africa|nigeria|bangladesh|philippines)\b|中国)/i;
-  const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-  const ORCID_RE = /(?:https?:\/\/(?:www\.)?orcid\.org\/)?\b(\d{4}-\d{4}-\d{4}-\d{3}[\dXx])\b/g;
+  const ORCID_RE = /(?:https?:\/\/(?:www\.)?orcid\.org\/)?\b(\d{4}-\d{4}-\d{4}-\d{3}[\dXx])\b\/?/g;
   const CORRESPONDING_MARKERS = /^[*†‡§¶✉]+$/;
 
   // Text of a node where <sup>/<sub> runs are kept as \uE000…\uE001 tokens so affiliation markers survive.
@@ -871,7 +913,21 @@ ${rights.join("\n")}
       else if (child.nodeType !== Node.ELEMENT_NODE) return;
       else if (/^(sup|sub)$/i.test(child.tagName)) out += "\uE000" + child.textContent.trim() + "\uE001";
       else if (child.tagName === "BR") out += "\n";
-      else out += markedText(child);
+      else {
+        const label = markedText(child);
+        out += label;
+        if (child.tagName === "A") {
+          const href = child.getAttribute("href") || "";
+          const orcid = /^https?:\/\/(?:www\.)?orcid\.org\/(\d{4}-\d{4}-\d{4}-\d{3}[\dXx])\/?$/i.exec(href);
+          if (orcid && !label.includes(orcid[1])) out += " " + orcid[1] + " ";
+          const mail = /^mailto:([^?]+)/i.exec(href);
+          if (mail) {
+            let address = mail[1];
+            try { address = decodeURIComponent(address); } catch (_) { /* keep the original link text */ }
+            if (!label.includes(address) && EMAIL_ADDRESS_RE.test(address)) out += " " + address + " ";
+          }
+        }
+      }
     });
     return out;
   }
@@ -905,6 +961,24 @@ ${rights.join("\n")}
     return lines;
   }
 
+  // Use a complete five-line author block as the title anchor, even for an unstyled short title.
+  function titleAboveOrderedAuthors(nodes, end) {
+    const lines = frontMatterLines(nodes, 0, Math.min(end, 24));
+    const styledTitle = nodes.find((node) => node.matches("h1.title,.title"));
+    for (let i = 0; i + 5 < lines.length; i++) {
+      const line = lines[i];
+      if (styledTitle && line.node !== styledTitle) continue;
+      if (line.node === lines[i - 1]?.node || line.node.tagName === "TABLE") continue;
+      if (nodes.indexOf(line.node) >= 12) break;
+      if (/^(?:[—–-]|subtitle\s*[:：])/i.test(line.text) || looksLikeSectionHeading(line.text)) continue;
+      const title = parseFrontLine(line.text);
+      if (title.kind === "note" || title.kind === "contact" || line.text.match(EMAIL_RE)) continue;
+      if (title.addressOnly && /[,，]/.test(line.text) && splitAffiliation(title.affiliation).country) continue;
+      if (readOrderedAuthor(lines, i + 1)) return { node: line.node, text: line.text.replace(/\uE000([^\uE001]*)\uE001/g, "$1") };
+    }
+    return null;
+  }
+
   // Strip affiliation markers (superscripts, trailing digits, *, †) from a name/affiliation fragment.
   function splitMarkers(raw) {
     const markers = [];
@@ -918,7 +992,7 @@ ${rights.join("\n")}
   function looksLikePersonName(text) {
     const t = text.trim();
     if (!t || t.length > 40 || /\d/.test(t)) return false;
-    if (AFFILIATION_RE.test(t) || ADDRESS_RE.test(t)) return false;
+    if (AFFILIATION_RE.test(t) || ADDRESS_RE.test(t) || COUNTRY_RE.test(t)) return false;
     if (/^(and|et al\.?|author|authors|corresponding author|通讯作者|作者)$/i.test(t)) return false;
     if (/^[\u4e00-\u9fff·]{2,6}$/.test(t)) return true;
     const words = t.split(/\s+/);
@@ -927,31 +1001,51 @@ ${rights.join("\n")}
 
   function parseFrontLine(rawText) {
     const info = { names: [], emails: [], orcids: [], affiliation: null, markers: [], note: false, kind: "other" };
+    const contacts = [];
+    const contactToken = (field, value) => {
+      info[field].push(value);
+      contacts.push({ field, value });
+      return " \uE004" + (contacts.length - 1) + "\uE005 ";
+    };
+    const contactPattern = /\uE004(\d+)\uE005/g;
+    const withoutContacts = (text) => text.replace(contactPattern, "").trim();
     let line = rawText;
-    line = line.replace(ORCID_RE, (_, id) => { info.orcids.push(normalizeOrcid(id)); return " "; });
-    line = line.replace(EMAIL_RE, (m) => { info.emails.push(m); return " "; });
+    line = line.replace(ORCID_RE, (_, id) => contactToken("orcids", normalizeOrcid(id)));
+    line = line.replace(EMAIL_RE, (email) => contactToken("emails", email));
     line = line.replace(/\b(orcid(?:\s*id)?s?|e-?mails?|email\s*address(?:es)?|contact)\s*[:：]?/gi, " ");
     line = line.replace(/电子邮箱|电子邮件|邮箱/g, " ");
     if (/corresponding\s*author|通讯作者/i.test(line) && !/^\s*[*†‡§¶✉]?\s*(corresponding\s*authors?|通讯作者)\s*[:：]/i.test(line)) { info.correspondingHint = true; line = line.replace(/[(（]?\s*(corresponding\s*authors?|通讯作者)\s*[)）]?/gi, " "); }
     line = line.replace(/[()（）\[\]{}]/g, " ").replace(/\s+/g, " ").trim().replace(/^[,;，；:：\s]+|[,;，；:：\s]+$/g, "");
-    const plain = line.replace(/\uE000[^\uE001]*\uE001/g, "").replace(/[*†‡§¶✉]/g, "").trim();
+    const cleanLine = withoutContacts(line).replace(/^[,;，；:\s]+|[,;，；:\s]+$/g, "");
+    const plain = cleanLine.replace(/\uE000[^\uE001]*\uE001/g, "").replace(/[*†‡§¶✉]/g, "").trim();
     if (!plain) { info.kind = info.emails.length || info.orcids.length ? "contact" : "empty"; return info; }
     if (/^(corresponding author|通讯作者|corresponding)\b/i.test(plain) || /^(received|accepted|revised|published|available online|copyright|©)\b/i.test(plain)) { info.kind = "note"; return info; }
     // Split candidate names. Commas inside superscript tokens must not split.
     const protectedLine = line.replace(/\uE000([^\uE001]*)\uE001/g, (_, m) => "\uE000" + m.replace(/,/g, "\uE002") + "\uE001");
-    const pieces = protectedLine.split(/\s*(?:;|；|,|，|、|\band\b|&)\s*/i).map((x) => x.replace(/\uE002/g, ",")).filter((x) => x.replace(/[\uE000\uE001\s*†‡§¶✉]/g, ""));
-    const parsedPieces = pieces.map(splitMarkers);
+    const pieces = protectedLine.split(/\s*(?:;|；|,|，|、|\band\b|&)\s*/i).map((x) => x.replace(/\uE002/g, ","));
+    const parsedPieces = pieces.map((piece) => ({ ...splitMarkers(withoutContacts(piece)), contacts: [...piece.matchAll(contactPattern)].map((match) => contacts[Number(match[1])]) })).filter((piece) => piece.text);
     if (parsedPieces.length && parsedPieces.every((piece) => looksLikePersonName(piece.text))) {
       info.kind = "names";
-      info.names = parsedPieces.map((piece) => ({ text: piece.text.replace(/,$/, ""), markers: piece.markers }));
+      info.names = parsedPieces.map((piece) => {
+        const name = { text: piece.text.replace(/,$/, ""), markers: piece.markers };
+        for (const [field, key] of [["emails", "email"], ["orcids", "orcid"]]) {
+          const contact = piece.contacts.find((item) => item.field === field);
+          if (!contact) continue;
+          name[key] = contact.value;
+          info[field].splice(info[field].indexOf(contact.value), 1);
+        }
+        return name;
+      });
       return info;
     }
-    const whole = splitMarkers(line);
-    if (AFFILIATION_RE.test(whole.text) || ADDRESS_RE.test(whole.text) || whole.text.length > 25) {
+    const whole = splitMarkers(cleanLine);
+    const hasAffiliation = AFFILIATION_RE.test(whole.text);
+    const hasAddress = ADDRESS_RE.test(whole.text) || whole.text.split(/[,，]/).some((part) => COUNTRY_RE.test(part.trim()));
+    if (hasAffiliation || hasAddress || whole.text.length > 25) {
       info.kind = "affiliation";
       info.affiliation = whole.text;
       info.markers = whole.markers;
-      info.addressOnly = !AFFILIATION_RE.test(whole.text) && ADDRESS_RE.test(whole.text);
+      info.addressOnly = !hasAffiliation && hasAddress;
       return info;
     }
     return info;
@@ -966,14 +1060,48 @@ ${rights.join("\n")}
     return score;
   }
 
+  function readOrderedAuthor(lines, index) {
+    if (index + 4 >= lines.length) return null;
+    const [nameLine, departmentLine, institutionLine, addressLine, emailLine] = lines.slice(index, index + 5);
+    const emails = emailLine.text.match(EMAIL_RE) || [];
+    if (emails.length !== 1) return null;
+    const nameInfo = parseFrontLine(nameLine.text);
+    if (nameInfo.names.length !== 1) return null;
+    const [name] = nameInfo.names;
+    if (name.email && name.email !== emails[0]) return null;
+    const affiliations = [departmentLine.text, institutionLine.text].map(splitMarkers);
+    if (affiliations.some(({ text, markers }) =>
+      !/\p{L}/u.test(text) || /@/.test(text) || text.match(ORCID_RE) || looksLikeSectionHeading(text) ||
+      parseFrontLine(text).kind === "note" || markers.some((marker) => !CORRESPONDING_MARKERS.test(marker) && !name.markers.includes(marker))
+    )) return null;
+    const { text: location } = splitMarkers(addressLine.text);
+    if (/@/.test(location)) return null;
+    const { city, country } = splitAffiliation(location, true);
+    if (!/\p{L}/u.test(city) || !country) return null;
+    return {
+      ...blankAuthor(), name: name.text, orcid: name.orcid || nameInfo.orcids[0] || "",
+      department: affiliations[0].text, institution: affiliations[1].text, city, country, email: emails[0],
+      corresponding: !!nameInfo.correspondingHint || name.markers.some((marker) => CORRESPONDING_MARKERS.test(marker))
+    };
+  }
+
   function assembleAuthors(lines) {
     const authors = [];
     const byMarker = {};
     const shared = [];
     const pendingEmails = [], pendingOrcids = [], noteEmails = [];
     let group = [], lastAffiliation = null;
-    const newAuthor = (name) => Object.assign(blankAuthor(), { name: name.text, markers: name.markers, affiliationEntry: null, corresponding: name.markers.some((m) => CORRESPONDING_MARKERS.test(m)) });
-    lines.forEach((line) => {
+    const newAuthor = (name) => ({ ...blankAuthor(), name: name.text, email: name.email || "", orcid: name.orcid || "", markers: name.markers, affiliationEntry: null, corresponding: name.markers.some((m) => CORRESPONDING_MARKERS.test(m)) });
+    lines.forEach((line, index) => {
+      if (line.consumed) return;
+      const ordered = readOrderedAuthor(lines, index);
+      if (ordered) {
+        lines.slice(index, index + 5).forEach((field) => { field.consumed = true; });
+        group = [ordered];
+        authors.push(ordered);
+        lastAffiliation = null;
+        return;
+      }
       const info = parseFrontLine(line.text);
       if (info.kind === "empty") return;
       line.consumed = true;
@@ -982,18 +1110,32 @@ ${rights.join("\n")}
         group = info.names.map(newAuthor);
         if (info.correspondingHint) group.forEach((a) => { a.corresponding = true; });
         authors.push(...group);
-        info.emails.forEach((e, i) => { if (group.length === 1 || group[i]) group[Math.min(i, group.length - 1)].email = group[Math.min(i, group.length - 1)].email || e; else pendingEmails.push(e); });
-        info.orcids.forEach((o, i) => { if (group[i] && !group[i].orcid) group[i].orcid = o; else pendingOrcids.push(o); });
+        if (group.length === 1) {
+          if (!group[0].email && info.emails.length) group[0].email = info.emails.shift();
+          if (!group[0].orcid && info.orcids.length) group[0].orcid = info.orcids.shift();
+        }
+        pendingEmails.push(...info.emails); pendingOrcids.push(...info.orcids);
         lastAffiliation = null;
         return;
       }
       if (info.kind === "affiliation") {
         pendingEmails.push(...info.emails); pendingOrcids.push(...info.orcids);
-        if (info.addressOnly && lastAffiliation && !info.markers.length) { lastAffiliation.text += ", " + info.affiliation; return; }
+        if (lastAffiliation && (!info.markers.length || info.markers.join(",") === lastAffiliation.markers.join(","))) {
+          const previous = splitAffiliation(lastAffiliation.text);
+          const next = splitAffiliation(info.affiliation);
+          const complementary = (!previous.institution && previous.department && next.institution && !next.department) ||
+            (!previous.department && previous.institution && next.department && !next.institution) ||
+            (/大学$/.test(next.institution) && DEPARTMENT_RE.test(lastAffiliation.text)) ||
+            (/大学$/.test(previous.institution) && DEPARTMENT_RE.test(info.affiliation));
+          if ((info.addressOnly && !previous.city && !previous.country) || complementary) {
+            lastAffiliation.text += ", " + info.affiliation;
+            return;
+          }
+        }
         const entry = { text: info.affiliation, markers: info.markers };
         lastAffiliation = entry;
         if (entry.markers.length) { entry.markers.forEach((m) => { byMarker[m] = entry; }); return; }
-        const targets = group.filter((a) => !a.affiliationEntry);
+        const targets = group.filter((a) => !a.institution && !a.affiliationEntry);
         if (targets.length) targets.forEach((a) => { a.affiliationEntry = entry; });
         else shared.push(entry);
         return;
@@ -1010,13 +1152,13 @@ ${rights.join("\n")}
     });
     // Affiliations referenced by markers (superscripts / digits / letters).
     authors.forEach((a) => {
-      if (a.affiliationEntry) return;
+      if (a.institution || a.affiliationEntry) return;
       const marked = a.markers.map((m) => byMarker[m]).filter(Boolean);
       if (marked.length) { a.affiliationEntry = marked[0]; a.extraAffiliations = marked.slice(1); }
     });
     const markedEntries = [...new Set(Object.values(byMarker))];
     const fallback = shared.length ? shared : markedEntries;
-    authors.forEach((a) => { if (!a.affiliationEntry && fallback.length) a.affiliationEntry = fallback[0]; });
+    authors.forEach((a) => { if (!a.institution && !a.affiliationEntry && fallback.length) a.affiliationEntry = fallback[0]; });
     // E-mails from a "*Corresponding author: x@y" note go to the starred author first.
     const starred = authors.filter((a) => a.corresponding);
     noteEmails.forEach((e) => { const target = starred.find((a) => !a.email) || null; if (target) target.email = e; else pendingEmails.push(e); });
@@ -1031,9 +1173,15 @@ ${rights.join("\n")}
     unique(pendingOrcids).filter((o) => !authors.some((a) => a.orcid === o)).forEach((o) => { const free = authors.find((a) => !a.orcid); if (free) free.orcid = o; });
     if (!authors.some((a) => a.corresponding)) { const first = authors.find((a) => a.email); if (first) first.corresponding = true; }
     return authors.map((a) => {
+      if (a.institution) return a;
       const parts = splitAffiliation(a.affiliationEntry ? a.affiliationEntry.text : "");
-      const extra = (a.extraAffiliations || []).map((e) => splitAffiliation(e.text).institution).filter(Boolean);
-      return { name: a.name, email: a.email, orcid: a.orcid, institution: [parts.institution, ...extra].filter(Boolean).join("; "), city: parts.city.replace(/\s*\b\d{5,6}\b\s*/g, " ").trim(), country: parts.country || countryFromEmail(a.email), corresponding: a.corresponding };
+      const affiliations = [parts, ...(a.extraAffiliations || []).map((e) => splitAffiliation(e.text))];
+      return {
+        name: a.name, email: a.email, orcid: a.orcid,
+        department: affiliations.map((item) => item.department).filter(Boolean).join("; "),
+        institution: affiliations.map((item) => item.institution).filter(Boolean).join("; "),
+        city: parts.city, country: parts.country || countryFromEmail(a.email), corresponding: a.corresponding
+      };
     });
   }
 
@@ -1042,7 +1190,7 @@ ${rights.join("\n")}
     els.title.value = data.title;
     els.abstract.value = data.abstract;
     els.keywords.value = data.keywords;
-    state.authors = (data.authorRecords || []).map((a) => Object.assign(blankAuthor(), { name: a.name, email: a.email, orcid: a.orcid, institution: a.institution, city: a.city, country: a.country, corresponding: a.corresponding }));
+    state.authors = (data.authorRecords || []).map((a) => ({ ...blankAuthor(), ...a }));
     if (!state.authors.length) state.authors = [blankAuthor()];
     renderAuthorEditor();
     renderContentEditor();
@@ -1064,8 +1212,115 @@ ${rights.join("\n")}
       const label = t(/^h[1-6]$/.test(tag) ? (node.dataset.src === "bold" ? "block.headingInferred" : "block.heading") : tag === "table" ? "block.table" : onlyMath ? "block.equation" : node.querySelector("span.math") ? "block.mathParagraph" : node.querySelector("span.placeholder-chart") ? "block.chart" : node.querySelector("img.img-figure") ? "block.figure" : node.querySelector("img.img-inline, img.img-display") ? "block.formulaImages" : tag === "figure" || node.querySelector("img") ? "block.figureOrCaption" : tag === "ul" || tag === "ol" ? "block.list" : node.classList.contains("reference-entry") ? "block.reference" : tag === "figcaption" ? "block.caption" : "block.paragraph");
       const current = /^h[1-3]$/.test(tag) ? tag : tag === "figcaption" ? "figcaption" : node.classList.contains("reference-entry") ? "ref" : tag === "p" ? "p" : "";
       const options = current ? '<select class="block-type" title="' + escapeHtml(t("block.typeTitle")) + '">' + ["h1", "h2", "h3", "p", "figcaption", "ref"].map((v) => '<option value="' + v + '"' + (v === current ? " selected" : "") + ">" + escapeHtml(t("block.type." + v)) + "</option>").join("") + "</select>" : "";
-      return '<section class="content-block" data-index="' + index + '"><header class="content-block-head"><b>' + label + '</b>' + options + '<span>' + escapeHtml(t("block.index", { n: index + 1 })) + '</span></header><div class="content-block-value" contenteditable="true" spellcheck="true">' + node.outerHTML + '</div></section>';
+      return '<section class="content-block" data-index="' + index + '"><header class="content-block-head"><b>' + label + '</b>' + options + '<span>' + escapeHtml(t("block.index", { n: index + 1 })) + '</span></header>' + blockTools(node) + '<div class="content-block-value" contenteditable="true" spellcheck="true">' + node.outerHTML + '</div></section>';
     }).join("");
+  }
+
+  const FORMULA_NUMBER_AT_END = /(?:^|\s|\u00a0)[(（]\s*([0-9]{1,4}[a-z]?(?:[.-][0-9]+)?)\s*[)）]\s*$/i;
+
+  function hasTextFormula(node) {
+    if (node.tagName !== "P") return false;
+    const text = node.textContent.trim();
+    if (text.length > 260 || !FORMULA_NUMBER_AT_END.test(text)) return false;
+    if (node.querySelector('span.math[data-math-review="1"]')) return true;
+    if (node.querySelector("span.math, img")) return false;
+    return /^[\p{L}\p{N}+\-([{][^=]{0,36}[=≈≥≤]/u.test(text);
+  }
+
+  function floatTargets(node) {
+    if (node.tagName === "TABLE") return [node];
+    return [...node.querySelectorAll("img.img-figure")].filter(img => !img.closest("td, th, li"));
+  }
+
+  function formulaTargets(node) {
+    return [...node.querySelectorAll("span.math, img.img-inline, img.img-display, img[src^='data:image/x-wmf'], img[src^='data:image/x-emf'], img[src^='data:image/wmf'], img[src^='data:image/emf']")];
+  }
+
+  function blockTools(node) {
+    const widths = conferenceFormat() === "sigconf" ? floatTargets(node).map((target, i) => {
+      const selected = target.dataset.span || "auto";
+      const label = target.tagName === "TABLE" ? t("layout.table") : t("layout.figure");
+      const autoWide = GalleyTeXFloats.spanWidth(target, "sigconf", true);
+      const names = { auto: t("layout.auto", { width: autoWide ? t("layout.wide") : t("layout.column") }),
+        column: t("layout.column"), wide: t("layout.wide") };
+      return "<label>" + escapeHtml(label) + '<select data-float-target="' + i + '">' +
+        Object.entries(names).map(([v, caption]) => '<option value="' + v + '"' +
+          (selected === v ? " selected" : "") + ">" + escapeHtml(caption) + "</option>").join("") + "</select></label>";
+    }) : [];
+    const forms = formulaTargets(node).map((target, i) => '<button type="button" data-formula-target="' +
+      i + '">' + escapeHtml(target.tagName === "IMG" ? t("equation.replace") : t("equation.edit")) + "</button>");
+    if (hasTextFormula(node)) {
+      forms.push('<span class="formula-review">' + escapeHtml(t("equation.mixed")) + "</span>");
+      if ([...node.textContent.matchAll(/(?:^|\s)[(（]\s*\d+[a-z]?\s*[)）]/gi)].length === 1) {
+        forms.push('<button type="button" data-formula-target="paragraph">' + escapeHtml(t("equation.replace")) + "</button>");
+      }
+    }
+    const items = [...widths, ...forms];
+    return items.length ? '<div class="content-block-tools">' + items.join("") + "</div>" : "";
+  }
+
+  function editorBlock(control) {
+    return control.closest(".content-block").querySelector(".content-block-value").firstElementChild;
+  }
+
+  function changeFloatWidth(select) {
+    const block = editorBlock(select);
+    const target = block && floatTargets(block)[Number(select.dataset.floatTarget)];
+    if (!target) return;
+    if (select.value === "auto") target.removeAttribute("data-span");
+    else if (select.value === "column" || select.value === "wide") target.dataset.span = select.value;
+    handleContentEdit();
+  }
+
+  let equationTarget = null;
+  function openEquationEditor(button) {
+    const block = editorBlock(button);
+    if (!block) return;
+    const entireBlock = button.dataset.formulaTarget === "paragraph";
+    const target = entireBlock ? block : formulaTargets(block)[Number(button.dataset.formulaTarget)];
+    if (!target) return;
+    const paragraph = target.closest("p");
+    const solitaryImage = target.tagName === "IMG" && paragraph &&
+      paragraph.querySelectorAll("img, .math").length === 1 &&
+      !paragraph.querySelector("a, .footnote") &&
+      (!paragraph.textContent.trim() || /^\s*[(（]\s*[\d.-]+[a-z]?\s*[)）]\s*$/i.test(paragraph.textContent));
+    const replaceParagraph = entireBlock || solitaryImage;
+    const number = replaceParagraph ? FORMULA_NUMBER_AT_END.exec(paragraph.textContent.trim())?.[1] : target.dataset.tag;
+    equationTarget = {
+      target: replaceParagraph ? paragraph : target, whole: replaceParagraph,
+      display: replaceParagraph || target.dataset.display === "1", number
+    };
+    $("equationError").textContent = "";
+    $("equationSource").value = target.matches(".math") ? target.textContent : "";
+    $("equationDialog").showModal();
+    $("equationSource").focus();
+  }
+
+  function applyEquationEdit(event) {
+    event.preventDefault();
+    if (!equationTarget?.target.isConnected) return;
+    const input = $("equationSource");
+    const latex = input.value.trim().replace(/^(?:\$\$?([\s\S]*?)\$\$?|\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\))$/,
+      (_, a, b, c) => (a ?? b ?? c).trim());
+    if (!latex) { $("equationError").textContent = t("equation.empty"); return; }
+    try {
+      if (/\\(?:tag|label)\b/.test(latex)) throw new Error("Equation number is handled separately");
+      if (typeof katex !== "undefined") katex.renderToString(latex, { displayMode: equationTarget.display, throwOnError: true });
+    } catch (_) {
+      $("equationError").textContent = t("equation.bad");
+      input.focus();
+      return;
+    }
+    const math = document.createElement("span");
+    math.className = "math";
+    math.dataset.display = equationTarget.display ? "1" : "0";
+    if (equationTarget.number) math.dataset.tag = equationTarget.number;
+    math.textContent = latex;
+    if (equationTarget.whole) equationTarget.target.replaceChildren(math);
+    else equationTarget.target.replaceWith(math);
+    $("equationDialog").close();
+    handleContentEdit();
+    renderContentEditor();
   }
 
   // The author changed a block's type in the drop-down: re-tag the block, then rebuild the body.
@@ -1100,27 +1355,61 @@ ${rights.join("\n")}
     element.style.height = Math.max(42, element.scrollHeight) + "px";
   }
 
-  function blankAuthor() { return { name: "", email: "", orcid: "", institution: "", city: "", country: "", corresponding: false }; }
+  function blankAuthor() { return { name: "", email: "", orcid: "", department: "", institution: "", city: "", country: "", corresponding: false }; }
 
   const TLD_COUNTRIES = { cn: "China", hk: "Hong Kong", tw: "Taiwan", jp: "Japan", kr: "South Korea", sg: "Singapore", my: "Malaysia", in: "India", au: "Australia", nz: "New Zealand", uk: "United Kingdom", de: "Germany", fr: "France", it: "Italy", es: "Spain", nl: "Netherlands", se: "Sweden", ch: "Switzerland", ca: "Canada", br: "Brazil", mx: "Mexico", ru: "Russia", tr: "Turkey", ir: "Iran", pk: "Pakistan", th: "Thailand", vn: "Vietnam", id: "Indonesia", sa: "Saudi Arabia", ae: "United Arab Emirates", za: "South Africa", eg: "Egypt", pl: "Poland", at: "Austria", be: "Belgium", dk: "Denmark", fi: "Finland", no: "Norway", pt: "Portugal", gr: "Greece", ie: "Ireland", il: "Israel", edu: "USA" };
   function countryFromEmail(email) { const m = /\.([a-z]{2,3})$/i.exec(String(email || "").trim()); return m ? (TLD_COUNTRIES[m[1].toLowerCase()] || "") : ""; }
+  const CHINA_REGION_SUFFIX = /\s+(?:Anhui|Fujian|Gansu|Guangdong|Guangxi|Guizhou|Hainan|Hebei|Heilongjiang|Henan|Hubei|Hunan|Inner Mongolia|Jiangsu|Jiangxi|Jilin|Liaoning|Ningxia|Qinghai|Shaanxi|Shandong|Shanxi|Sichuan|Tibet|Xinjiang|Yunnan|Zhejiang)(?: Province)?$/i;
   const COUNTRY_RE = /^(?:the\s+)?(china|p\.?\s?r\.?\s?china|people's republic of china|usa|u\.s\.a\.?|united states(?: of america)?|united kingdom|uk|u\.k\.|germany|france|japan|korea|south korea|republic of korea|india|italy|spain|canada|australia|singapore|taiwan|hong kong|hong kong sar|macau|malaysia|thailand|vietnam|indonesia|pakistan|iran|turkey|türkiye|brazil|mexico|russia|netherlands|the netherlands|sweden|switzerland|belgium|austria|poland|egypt|saudi arabia|uae|united arab emirates|new zealand|ireland|norway|denmark|finland|portugal|greece|israel|south africa|nigeria|bangladesh|philippines|czech republic|hungary|romania|chile|argentina|colombia|peru|kenya|ghana|morocco|qatar|kuwait|oman|jordan|lebanon|sri lanka|nepal|kazakhstan|uzbekistan|中国|美国|英国|日本|韩国|德国|法国|澳大利亚|加拿大|新加坡)\.?$/i;
-  function splitAffiliation(value) {
-    const parts = String(value || "").split(/[,，]/).map((x) => x.trim()).filter(Boolean);
-    const countryIndex = parts.map((p) => COUNTRY_RE.test(p.replace(/\s*\b\d{5,6}\b\s*/g, "").trim())).lastIndexOf(true);
-    if (countryIndex < 0) return { institution: parts.join(", "), city: "", country: "" };
-    const country = parts[countryIndex].replace(/\s*\b\d{5,6}\b\s*/g, "").trim();
-    const before = parts.slice(0, countryIndex);
-    const cityCandidate = before[before.length - 1] || "";
-    const isCity = before.length >= 2 && !AFFILIATION_RE.test(cityCandidate) && cityCandidate.replace(/\s*\b\d{5,6}\b\s*/g, "").trim().split(/\s+/).length <= 3;
-    return { institution: (isCity ? before.slice(0, -1) : before).join(", ").replace(/\s*\b\d{5,6}\b\s*/g, "").trim(), city: isCity ? cityCandidate.replace(/\s*\b\d{5,6}\b\s*/g, "").trim() : "", country };
+  function splitAffiliation(value, addressOnly = false) {
+    const parts = String(value || "").replace(/(大学)(?=[\p{Script=Han}]+(?:学院|学系|实验室|研究中心)(?:[,，]|$))/gu, "$1, ")
+      .split(/[,，]/).map((part) => part.replace(/\s*\b\d{5,6}\b\s*/g, " ").trim()).filter(Boolean);
+    const tail = parts[parts.length - 1] || "";
+    // When Word has no comma before the country, only split an address-like tail.
+    if (tail && !COUNTRY_RE.test(tail) && !AFFILIATION_RE.test(tail)) {
+      const suffix = [...tail.matchAll(/\s+/g)].find((space) => COUNTRY_RE.test(tail.slice(space.index + space[0].length)));
+      if (suffix) parts.splice(-1, 1, tail.slice(0, suffix.index), tail.slice(suffix.index + suffix[0].length));
+    }
+    let countryIndex = parts.map((part) => COUNTRY_RE.test(part)).lastIndexOf(true);
+    if (addressOnly && countryIndex < 0 && parts.length === 2 && /^[\p{L}\p{M}][\p{L}\p{M} .’'\p{Pd}]*$/u.test(parts[1])) countryIndex = 1;
+    const country = countryIndex < 0 ? "" : parts[countryIndex];
+    const organizations = countryIndex < 0 ? parts : parts.slice(0, countryIndex);
+    const lastOrganization = organizations.findLastIndex((part) => AFFILIATION_RE.test(part));
+    const cityIndex = addressOnly ? 0 : lastOrganization >= 0 ? lastOrganization + 1 : organizations.length - 1;
+    const cityCandidate = organizations[cityIndex] || "";
+    let city = "";
+    if (country && cityCandidate && cityCandidate.split(/\s+/).length <= 4) {
+      city = /china|中国/i.test(country) ? cityCandidate.replace(CHINA_REGION_SUFFIX, "") : cityCandidate;
+      organizations.splice(cityIndex);
+    }
+    const departments = organizations.filter((part) => DEPARTMENT_RE.test(part));
+    const institution = organizations.filter((part) => !DEPARTMENT_RE.test(part));
+    // A standalone Chinese 学院 may itself be the institution. Prefer the institution field when the hierarchy is unclear.
+    if (!institution.length && departments.length === 1 && /^[\p{Script=Han}]+学院$/u.test(departments[0])) institution.push(departments.pop());
+    return { department: departments.join(", "), institution: institution.join(", "), city, country };
   }
 
   function renderAuthorEditor() {
     if (!state.authors.length) state.authors = [blankAuthor()];
     $("authorEditor").innerHTML = state.authors.map((author, i) => {
       const orcidError = author.orcid && !validOrcid(author.orcid);
-      return "<section class=\"author-card " + (orcidError ? "orcid-error" : "") + "\" data-index=\"" + i + "\"><header class=\"author-card-header\"><b>" + escapeHtml(t("author.card", { n: i + 1 })) + "</b><label><input type=\"checkbox\" data-field=\"corresponding\" " + (author.corresponding ? "checked" : "") + ">" + escapeHtml(t("author.corresponding")) + "</label><button type=\"button\" data-action=\"up\" title=\"" + escapeHtml(t("author.up")) + "\">↑</button><button type=\"button\" data-action=\"down\" title=\"" + escapeHtml(t("author.down")) + "\">↓</button><button type=\"button\" data-action=\"remove\" title=\"" + escapeHtml(t("author.remove")) + "\">×</button></header><div class=\"author-fields\"><label>" + escapeHtml(t("author.name")) + "<input data-field=\"name\" value=\"" + escapeHtml(author.name) + "\" placeholder=\"Full name\"></label><label>" + escapeHtml(t("author.email")) + "<input data-field=\"email\" value=\"" + escapeHtml(author.email) + "\" placeholder=\"name@example.com\"></label><label class=\"wide\">ORCID<input data-field=\"orcid\" value=\"" + escapeHtml(author.orcid) + "\" placeholder=\"0000-0000-0000-000X\"></label><span class=\"orcid-hint\">" + escapeHtml(t("author.orcidHint")) + "</span><label class=\"wide\">" + escapeHtml(t("author.institution")) + "<input data-field=\"institution\" value=\"" + escapeHtml(author.institution) + "\" placeholder=\"Institution / Department\"></label><label>" + escapeHtml(t("author.city")) + "<input data-field=\"city\" value=\"" + escapeHtml(author.city) + "\" placeholder=\"City\"></label><label>" + escapeHtml(t("author.country")) + "<input data-field=\"country\" value=\"" + escapeHtml(author.country) + "\" placeholder=\"Country\"></label></div></section>";
+      const field = (key, label, wide = false, placeholder = "") => `<label${wide ? ' class="wide"' : ""}>${escapeHtml(label)}<input data-field="${key}" value="${escapeHtml(author[key])}" placeholder="${escapeHtml(placeholder)}"></label>`;
+      return `<section class="author-card${orcidError ? " orcid-error" : ""}" data-index="${i}">
+        <header class="author-card-header">
+          <b>${escapeHtml(t("author.card", { n: i + 1 }))}</b>
+          <label><input type="checkbox" data-field="corresponding" ${author.corresponding ? "checked" : ""}>${escapeHtml(t("author.corresponding"))}</label>
+          <button type="button" data-action="up" title="${escapeHtml(t("author.up"))}">↑</button>
+          <button type="button" data-action="down" title="${escapeHtml(t("author.down"))}">↓</button>
+          <button type="button" data-action="remove" title="${escapeHtml(t("author.remove"))}">×</button>
+        </header>
+        <div class="author-fields">
+          ${field("name", t("author.name"))}${field("orcid", t("author.orcid"), false, "0000-0000-0000-000X")}
+          <span class="orcid-hint">${escapeHtml(t("author.orcidHint"))}</span>
+          ${field("department", t("author.department"), true)}${field("institution", t("author.institution"), true)}
+          ${field("city", t("author.city"))}${field("country", t("author.country"))}
+          ${field("email", t("author.email"), true, "name@example.com")}
+        </div>
+      </section>`;
     }).join("");
     syncLegacyAuthorFields();
   }
@@ -1145,13 +1434,25 @@ ${rights.join("\n")}
   }
 
   function syncLegacyAuthorFields() {
-    const active = state.authors.filter((a) => a.name || a.email || a.institution);
+    const active = state.authors.filter((a) => a.name || a.email || a.department || a.institution);
     els.authors.value = active.map((a) => a.name).filter(Boolean).join("; ");
     els.affiliation.value = active.map(authorAffiliation).filter(Boolean).join("; ");
     els.email.value = active.map((a) => a.email).filter(Boolean).join("; ");
   }
 
-  function authorAffiliation(author) { return [author.institution, author.city, author.country].filter(Boolean).join(", "); }
+  function authorAddress(author) { return [author.city, author.country].map((part) => part.trim()).filter(Boolean).join(", "); }
+  function authorAffiliation(author) { return [author.department, author.institution, authorAddress(author)].filter(Boolean).join(", "); }
+
+  function authorPreview(author) {
+    const name = escapeHtml(author.name);
+    const linkedName = validOrcid(author.orcid) ? `<a href="https://orcid.org/${normalizeOrcid(author.orcid)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name;
+    const email = author.email.trim();
+    const emailLabel = escapeHtml(email);
+    const linkedEmail = EMAIL_ADDRESS_RE.test(email) ? `<a href="mailto:${emailLabel}">${emailLabel}</a>` : emailLabel;
+    const affiliation = [author.department, author.institution, authorAddress(author)].filter(Boolean);
+    const rows = affiliation.map((part) => `<span>${escapeHtml(part)}</span>`).join("");
+    return `<div><b>${linkedName}${author.corresponding ? "<sup>*</sup>" : ""}</b>${rows}${email ? "<span>" + linkedEmail + "</span>" : ""}</div>`;
+  }
 
   function updatePreview() {
     const meta = currentMeta();
@@ -1164,9 +1465,9 @@ ${rights.join("\n")}
     const ccsText = ccsPreviewText();
     $("paperCcsBlock").hidden = !ccsText;
     $("paperCcs").textContent = ccsText ? ccsText + "." : "";
-    const authorRecords = state.authors.filter((a) => a.name) || [];
+    const authorRecords = state.authors.filter((a) => a.name);
     const names = authorRecords.length ? authorRecords.map((a) => a.name) : splitAuthors(meta.authors);
-    $("paperAuthors").innerHTML = (authorRecords.length ? authorRecords : [{ name: names[0] || "Author Name", institution: "Affiliation not provided", city: "", country: "", email: "", orcid: "", corresponding: false }]).map((author) => "<div><b>" + escapeHtml(author.name) + (author.corresponding ? "<sup>*</sup>" : "") + "</b><span>" + escapeHtml(authorAffiliation(author) || "Affiliation not provided") + "</span>" + (author.email ? "<span>" + escapeHtml(author.email) + "</span>" : "") + (author.orcid ? "<span>ORCID: " + escapeHtml(author.orcid) + "</span>" : "") + "</div>").join("");
+    $("paperAuthors").innerHTML = (authorRecords.length ? authorRecords : [{ ...blankAuthor(), name: names[0] || "Author Name", department: "Department", institution: "Institution", city: "City", country: "Country", email: "author@example.com" }]).map(authorPreview).join("");
     // The body only changes when the manuscript itself is edited; metadata keystrokes must not re-render (and re-typeset) the whole paper.
     if (state.bodyHtml && state.bodyHtml !== state.renderedBodyHtml) { els.body.innerHTML = state.bodyHtml; renderMathIn(els.body); state.renderedBodyHtml = state.bodyHtml; }
     const firstAuthor = names[0] || "Author";
@@ -1207,7 +1508,7 @@ ${rights.join("\n")}
     state.mathErrors = 0;
     root.querySelectorAll("span.math").forEach((span) => {
       const latex = span.textContent.trim();
-      const display = span.dataset.display === "1";
+      const display = span.dataset.display === "1" && !span.closest(".footnote");
       const tag = span.dataset.tag;
       if (typeof katex === "undefined") { span.classList.add("math-source"); return; }
       // Typesetting is memoised per (mode, source): re-rendering the body after an edit only pays for formulas that changed.
@@ -1251,7 +1552,7 @@ ${rights.join("\n")}
       [!!meta.doi, t("checks.doi.ok"), t("checks.doi.warn")],
       [state.metadata.sections > 0, t("checks.sections.ok"), t("checks.sections.warn")],
       [state.metadata.references > 0, t("checks.references.ok"), t("checks.references.warn")],
-      [!state.equationsDropped && !(state.mathErrors > 0), (state.equations || []).length ? t("checks.equations.ok", { n: state.equations.length }) : t("checks.equations.none"), state.equationsDropped ? t("checks.equations.dropped", { n: state.equationsDropped }) : t("checks.equations.errors", { n: state.mathErrors })],
+      [!state.equationsDropped && !(state.mathErrors > 0), stats.equations ? t("checks.equations.ok", { n: stats.equations }) : t("checks.equations.none"), state.equationsDropped ? t("checks.equations.dropped", { n: state.equationsDropped }) : t("checks.equations.errors", { n: state.mathErrors })],
       [!state.oleObjects, t("checks.ole.ok"), t("checks.ole.warn", { n: state.oleObjects })],
       [!state.charts, t("checks.charts.ok"), t("checks.charts.warn", { n: state.charts })],
       [unsupported === 0, t("checks.images.ok"), t("checks.images.warn", { n: unsupported })],
@@ -1263,6 +1564,7 @@ ${rights.join("\n")}
       [!!meta.ccs, t("checks.ccs.ok"), t("checks.ccs.warn") + (state.metadata.ccsText ? t("checks.ccs.manuscript", { text: state.metadata.ccsText.slice(0, 80) }) : "")],
       [true, cjkCount(meta.title + meta.abstract + meta.keywords) + stats.cjk === 0 ? t("checks.cjk.none") : t("checks.cjk.present"), ""]
     ];
+    if (stats.equationReview) checks.push([false, "", t("checks.equations.review", { n: stats.equationReview })]);
     const passed = checks.filter((item) => item[0]).length;
     $("qualityScore").textContent = t("review.score", { pct: Math.round((passed / checks.length) * 100) });
     $("checkList").innerHTML = checks.map((item) => "<div class=\"check-item " + (item[0] ? "" : "warn") + "\"><i>" + (item[0] ? "✓" : "!") + "</i><span>" + (item[0] ? item[1] : item[2]) + "</span></div>").join("");
@@ -1431,7 +1733,7 @@ ${rights.join("\n")}
     const authorNames = state.authors.filter((a) => a.name).map((a) => a.name);
     const fullTitle = texEscape(meta.title || "Untitled Paper");
     const shortTitle = (meta.title || "").length > 55 ? "[" + texEscape((meta.title || "").slice(0, 52).replace(/\s+\S*$/, "")) + "…]" : "";
-    const hasCjk = cjkCount((meta.title || "") + meta.abstract + meta.keywords + bodyTex) > 0;
+    const hasCjk = cjkCount((meta.title || "") + meta.authors + meta.affiliation + meta.abstract + meta.keywords + bodyTex) > 0;
     const values = {
       TITLE: fullTitle,
       TITLECMD: "\\title" + shortTitle + "{" + fullTitle + "}",
@@ -1449,10 +1751,21 @@ ${rights.join("\n")}
 
   function authorLatex(meta, type) {
     const records = state.authors.filter((a) => a.name);
-    const authors = records.length ? records : splitAuthors(meta.authors).map((name, i) => ({ name, email: splitEmails(meta.email)[i] || "", orcid: "", institution: meta.affiliation, city: "", country: inferCountry(meta.affiliation), corresponding: false }));
+    const authors = records.length ? records : splitAuthors(meta.authors).map((name, i) => ({ ...blankAuthor(), name, email: splitEmails(meta.email)[i] || "", institution: meta.affiliation, country: inferCountry(meta.affiliation) }));
     if (type === "ieee") return "\\author{" + authors.map((a) => "\\IEEEauthorblockN{" + texEscape(a.name) + (a.corresponding ? "\\textsuperscript{*}" : "") + "}\n\\IEEEauthorblockA{" + texEscape(authorAffiliation(a) || "Institution") + (a.email ? "\\\\\n" + texEscape(a.email) : "") + (a.orcid ? "\\\\\nORCID: " + texEscape(a.orcid) : "") + "}").join("\n\\and\n") + "}";
     if (type === "llncs") return "\\author{" + authors.map((a, i) => texEscape(a.name) + (a.orcid ? "\\orcidID{" + texEscape(normalizeOrcid(a.orcid)) + "}" : "") + "\\inst{" + (i + 1) + "}" + (a.corresponding ? "\\thanks{Corresponding author}" : "")).join(" \\and ") + "}\n\\institute{" + authors.map((a) => texEscape(authorAffiliation(a) || "Institution") + (a.email ? "\\\\\\email{" + texEscape(a.email) + "}" : "")).join(" \\and ") + "}";
-    if (type === "acm") return authors.map((a) => "\\author{" + texEscape(a.name) + "}" + (a.corresponding ? "\n\\correspondingauthor" : "") + (a.orcid ? "\n\\orcid{" + texEscape(normalizeOrcid(a.orcid)) + "}" : "") + "\n\\affiliation{%\n  \\institution{" + texEscape(a.institution || "Institution") + "}" + (a.city ? "\n  \\city{" + texEscape(a.city) + "}" : "") + "\n  \\country{" + (texEscape(a.country || countryFromEmail(a.email)) || "\\relax") + "}}" + (a.email ? "\n\\email{" + texEscape(a.email) + "}" : "")).join("\n\n");
+    if (type === "acm") return authors.map((a) => {
+      const lines = ["\\author{" + texEscape(a.name) + "}"];
+      if (a.corresponding) lines.push("\\correspondingauthor");
+      if (validOrcid(a.orcid)) lines.push("\\orcid{" + normalizeOrcid(a.orcid) + "}");
+      lines.push("\\affiliation{%");
+      if (a.department.trim()) lines.push("  \\department{" + texEscape(a.department.trim()) + "}");
+      lines.push("  \\institution{" + texEscape(a.institution.trim() || "Institution") + "}");
+      if (a.city.trim()) lines.push("  \\city{" + texEscape(a.city.trim()) + "}");
+      lines.push("  \\country{" + (texEscape(a.country.trim() || countryFromEmail(a.email)) || "\\relax") + "}}");
+      if (a.email.trim()) lines.push("\\email{" + texEscape(a.email.trim()) + "}");
+      return lines.join("\n");
+    }).join("\n\n");
     return "\\author{" + authors.map((a) => texEscape(a.name) + (a.corresponding ? "\\thanks{Corresponding author}" : "") + (a.orcid ? " (ORCID: " + texEscape(normalizeOrcid(a.orcid)) + ")" : "")).join(" \\and ") + "\\\\\n\\small " + authors.map((a) => texEscape(authorAffiliation(a))).filter(Boolean).join("; ") + "}";
   }
 
@@ -1517,7 +1830,7 @@ ${rights.join("\n")}
       if (tag === "img") return imageToLatex(node);
       if (tag === "table") return tableToLatex(node, inCell);
       if (tag === "figcaption") return "\\begin{center}\\small " + inner().trim() + "\\end{center}\n\n";
-      if (tag === "span" && node.classList.contains("footnote")) return "\\footnote{" + inner().trim() + "}";
+      if (tag === "span" && node.classList.contains("footnote")) return "\\footnote{" + nodeToLatex(node, true).trim() + "}";
       return inner();
     }).join("");
   }
@@ -1527,7 +1840,13 @@ ${rights.join("\n")}
     if (!latex) return "";
     if (!display) return "$" + latex + "$";
     const tag = span.dataset.tag;
-    if (tag) return "\n\\begin{equation}\\tag{" + texEscape(tag) + "}\\label{" + uniqueLabel("eq:" + tag.replace(/[^\w.-]/g, "")) + "}\n" + latex + "\n\\end{equation}\n";
+    if (tag) {
+      const label = uniqueLabel("eq:" + tag.replace(/[^\w.-]/g, ""));
+      // amsmath may reuse the same equation counter for consecutive manual tags.
+      // Give each numbered equation its own hyperlink destination.
+      return "\n\\begingroup\\def\\theHequation{galleytex." + label + "}\n\\begin{equation}\\tag{" +
+        texEscape(tag) + "}\\label{" + label + "}\n" + latex + "\n\\end{equation}\n\\endgroup\n";
+    }
     return "\n\\[\n" + latex + "\n\\]\n";
   }
 
@@ -1567,7 +1886,8 @@ ${rights.join("\n")}
       if (img.classList.contains("img-inline")) return "\\fbox{\\small [" + file.split(".").pop().toUpperCase() + " image]}";
       if (img.classList.contains("img-display")) { const block = img.closest("p"); const n = block && /\(\s*(\d{1,3})\s*\)\s*$/.exec(block.textContent.trim()); return "\n\\begin{center}" + note + (n ? "\\hfill(" + n[1] + ")" : "") + "\\end{center}\n"; }
       const caption = img.__caption || img.alt || "Figure caption";
-      return "\n\\begin{figure}[!htbp]\n\\centering\n" + note + "\n\\caption{" + texEscape(caption) + "}\n\\Description{" + texEscape(caption) + "}\n\\end{figure}\n";
+      const environment = GalleyTeXFloats.spanWidth(img, conferenceFormat()) ? "figure*" : "figure";
+      return "\n\\begin{" + environment + "}[" + floatPlacement(environment === "figure*") + "]\n\\centering\n" + note + "\n\\caption{" + texEscape(caption) + "}\n\\Description{" + texEscape(caption) + "}\n\\end{" + environment + "}\n";
     }
     if (img.classList.contains("img-inline")) return "\\raisebox{-0.35\\height}{\\includegraphics[height=" + (h ? pt(h) + "pt" : "1em") + "]{" + file + "}}";
     if (img.classList.contains("img-display")) {
@@ -1578,11 +1898,15 @@ ${rights.join("\n")}
     }
     const caption = img.__caption || img.alt || "Figure caption";
     const label = uniqueLabel("fig:" + (img.dataset.latexName || "figure").replace(/\.[^.]+$/, ""));
-    const width = conferenceFormat() === "sigconf" ? "\\linewidth" : "0.5\\linewidth";
-    return "\n\\begin{figure}[" + floatPlacement() + "]\n\\centering\n\\includegraphics[width=" + width + "]{" + file + "}\n\\caption{" + texEscape(caption) + "}\n\\Description{" + texEscape(caption) + "}\n\\label{" + label + "}\n\\end{figure}\n";
+    const wide = GalleyTeXFloats.spanWidth(img, conferenceFormat());
+    const environment = wide ? "figure*" : "figure";
+    const size = wide ? "\\textwidth,height=0.72\\textheight,keepaspectratio" :
+      conferenceFormat() === "sigconf" ? "\\linewidth" : "0.5\\linewidth";
+    return "\n\\begin{" + environment + "}[" + floatPlacement(wide) + "]\n\\centering\n\\includegraphics[width=" + size + "]{" + file + "}\n\\caption{" + texEscape(caption) + "}\n\\Description{" + texEscape(caption) + "}\n\\label{" + label + "}\n\\end{" + environment + "}\n";
   }
 
-  function floatPlacement() { return state.floatMode === "here" ? "H" : "!htbp"; }
+  // LaTeX double-column floats cannot use the single-column [H] placement.
+  function floatPlacement(wide = false) { return wide ? "!tp" : state.floatMode === "here" ? "H" : "!htbp"; }
 
   // One figures/word-figure-NN file per distinct image (the same picture pasted twice is stored once); sets data-latex-name on every <img>.
   function imageManifest(root) {
@@ -1656,13 +1980,17 @@ ${rights.join("\n")}
     state.tableCounter = (state.tableCounter || 0) + 1;
     const colSpec = "|" + Array(cols).fill(">{\\raggedright\\arraybackslash}X").join("|") + "|";
     const label = uniqueLabel("tab:table" + state.tableCounter);
-    if (grid.length > 18) {
-      // long table: break across pages in place instead of blocking every float behind it
-      const longTable = "\n\\begin{xltabular}{\\linewidth}{" + colSpec + "}\n\\caption{" + texEscape(caption) + "}\\label{" + label + "}\\\\\n\\hline\n" + lines.join("\n") + "\n\\end{xltabular}\n";
-      // The underlying longtable environment needs full-width pages in a two-column document.
-      return conferenceFormat() === "sigconf" ? "\n\\onecolumn\n" + longTable + "\\twocolumn\n" : longTable;
+    const twoColumns = conferenceFormat() === "sigconf";
+    const wide = GalleyTeXFloats.spanWidth(table, conferenceFormat());
+    if (GalleyTeXFloats.isLongTable(table)) {
+      // xltabular breaks across pages only in one-column mode. An explicit narrow
+      // override keeps one column's width on those continuation pages.
+      const width = twoColumns && !wide ? "\\dimexpr(\\textwidth-\\columnsep)/2\\relax" : "\\linewidth";
+      const longTable = "\n\\begin{xltabular}{" + width + "}{" + colSpec + "}\n\\caption{" + texEscape(caption) + "}\\label{" + label + "}\\\\\n\\hline\n" + lines.join("\n") + "\n\\end{xltabular}\n";
+      return twoColumns ? "\n\\onecolumn\n" + longTable + "\\twocolumn\n" : longTable;
     }
-    return "\n\\begin{table}[" + floatPlacement() + "]\n\\caption{" + texEscape(caption) + "}\n\\label{" + label + "}\n\\begin{tabularx}{\\linewidth}{" + colSpec + "}\n\\hline\n" + lines.join("\n") + "\n\\end{tabularx}\n\\end{table}\n";
+    const environment = wide ? "table*" : "table";
+    return "\n\\begin{" + environment + "}[" + floatPlacement(wide) + "]\n\\caption{" + texEscape(caption) + "}\n\\label{" + label + "}\n\\begin{tabularx}{" + (wide ? "\\textwidth" : "\\linewidth") + "}{" + colSpec + "}\n\\hline\n" + lines.join("\n") + "\n\\end{tabularx}\n\\end{" + environment + "}\n";
   }
 
   function collectSectionBody(heading) {
@@ -1742,11 +2070,10 @@ ${rights.join("\n")}
     state.file = null; state.sourceHtml = ""; state.bodyHtml = ""; state.metadata = {}; state.authors = [blankAuthor()];
     els.fileInput.value = ""; els.fileCard.classList.add("hidden"); els.dropZone.classList.remove("hidden");
     [els.title, els.authors, els.affiliation, els.email, els.abstract, els.keywords, els.doi, els.ccs].forEach((input) => input.value = "");
-    state.equationsDropped = 0; state.equations = []; state.charts = 0; state.oleObjects = 0; state.mathErrors = 0; state.citeStats = null;
+    state.equationsDropped = 0; state.charts = 0; state.oleObjects = 0; state.mathErrors = 0; state.citeStats = null;
     state.renderedBodyHtml = ""; state.bodyStatsCache = null; state.headingMap = {};
     renderAuthorEditor();
     $("paperTitle").textContent = "Your Paper Title"; $("paperAbstract").textContent = "Upload a Word manuscript to generate an ACM formatted preview."; $("paperKeywords").textContent = "conference paper, intelligent typesetting";
-    $("paperAuthors").innerHTML = "<div><b>Author Name</b><span>Institution</span><span>City, Country</span><span>author@example.com</span></div>";
     els.body.innerHTML = "<section><h2>1 INTRODUCTION</h2><p>The manuscript body, figures, tables, and references will appear here after upload.</p></section><section><h2>2 DOCUMENT CHECK</h2><p>After recognition, verify paper metadata before exporting.</p></section>";
     $("contentEditor").innerHTML = '<div class="content-empty">' + escapeHtml(t("review.bodyEmpty")) + '</div>';
     state.fileMetaKey = null; state.recognitionKey = null;
@@ -1807,14 +2134,99 @@ ${rights.join("\n")}
       return { clone, undo: () => { clone.remove(); added.forEach((entry) => entry.remove()); footnoteCounter -= added.length; } };
     };
     let current = createPage(true);
-    [...sourceBody.children].forEach((node) => {
-      const placed = placeNode(node, current);
-      if (current.page.scrollHeight > current.page.clientHeight + 2 && current.body.children.length > 1) {
+    const exceedsPage = () => current.page.scrollHeight > current.page.clientHeight + 2;
+    const twoColumns = conferenceFormat() === "sigconf";
+    const bodyNodes = [...sourceBody.children];
+    const paired = new Map(), hiddenCaptions = new Set();
+    for (const node of bodyNodes) {
+      const items = floatTargets(node);
+      const long = GalleyTeXFloats.isLongTable(node);
+      const wide = items.some(item => GalleyTeXFloats.spanWidth(item, conferenceFormat()));
+      if (!long && !wide) continue;
+      const isTable = node.tagName === "TABLE";
+      const candidates = isTable ? [node.previousElementSibling, node.nextElementSibling] : [node.nextElementSibling, node.previousElementSibling];
+      const caption = candidates.find(candidate =>
+        !hiddenCaptions.has(candidate) && isCaptionNode(candidate, isTable ? TABLE_CAPTION_RE : CAPTION_RE));
+      if (caption) hiddenCaptions.add(caption);
+      paired.set(node, { caption, wide, long });
+    }
+
+    // Keep row-spanning cells intact when splitting a tall table between preview pages.
+    // This changes preview pagination only; xltabular handles pagination of the TeX.
+    function placeLongTable(table, caption, wide) {
+      if (twoColumns && current.body.children.length) current = createPage(false);
+      const firstHeader = table.tHead?.cloneNode(true);
+      const rows = [...table.rows].filter(row => !table.tHead?.contains(row));
+      const groups = [];
+      for (let i = 0; i < rows.length;) {
+        let stop = i + 1;
+        for (let j = i; j < stop && j < rows.length; j++) {
+          for (const cell of rows[j].cells) stop = Math.min(rows.length, Math.max(stop, j + (cell.rowSpan || 1)));
+        }
+        groups.push(rows.slice(i, stop));
+        i = stop;
+      }
+      const fragment = (withCaption) => {
+        if (twoColumns) current.body.classList.add("long-table-page");
+        const group = document.createElement("div");
+        if (twoColumns && !wide) group.className = "table-column-fragment";
+        if (withCaption && caption) group.append(caption.cloneNode(true));
+        const shell = table.cloneNode(false);
+        for (const colgroup of table.querySelectorAll(":scope > colgroup")) shell.append(colgroup.cloneNode(true));
+        if (firstHeader) shell.append(firstHeader.cloneNode(true));
+        const body = shell.createTBody();
+        group.append(shell);
+        current.body.append(group);
+        return { group, body };
+      };
+      let part = fragment(true);
+      let rowGroups = 0;
+      for (const group of groups) {
+        const additions = group.map(row => row.cloneNode(true));
+        part.body.append(...additions);
+        if (exceedsPage()) {
+          const canMove = rowGroups > 0 || current.body.children.length > 1 || current.page.classList.contains("first-page");
+          if (canMove) {
+            additions.forEach(row => row.remove());
+            if (!rowGroups) part.group.remove();
+            current = createPage(false);
+            part = fragment(rowGroups === 0 && group === groups[0]);
+            rowGroups = 0;
+            part.body.append(...additions);
+          }
+          if (exceedsPage()) part.group.classList.add("preview-table-overflow");
+        }
+        rowGroups++;
+      }
+    }
+
+    for (const node of bodyNodes) {
+      if (hiddenCaptions.has(node)) continue;
+      if (current.body.classList.contains("long-table-page")) current = createPage(false);
+      const layout = paired.get(node);
+      if (layout?.long) {
+        placeLongTable(node, layout.caption, layout.wide);
+        continue;
+      }
+      let element = node;
+      if (layout?.wide) {
+        element = document.createElement("div");
+        element.className = "layout-wide";
+        if (layout.caption && node.tagName === "TABLE") element.append(layout.caption.cloneNode(true));
+        element.append(node.cloneNode(true));
+        if (layout.caption && node.tagName !== "TABLE") element.append(layout.caption.cloneNode(true));
+      }
+      let placed = placeNode(element, current);
+      if (exceedsPage() && current.body.children.length > 1) {
         placed.undo();
         current = createPage(false);
-        placeNode(node, current);
+        placed = placeNode(element, current);
       }
-    });
+      if (node.tagName === "TABLE" && exceedsPage()) {
+        placed.undo();
+        placeLongTable(node, layout?.caption, layout?.wide);
+      }
+    }
     host.style.zoom = state.zoom / 100;
   }
 
@@ -1824,10 +2236,15 @@ ${rights.join("\n")}
   function inferCountry(value) { const bits = value.split(/[,;，]/).map((x) => x.trim()).filter(Boolean); return bits[bits.length - 1] || ""; }
   function safeBaseName(name) { return name.replace(/\.docx$/i, "").replace(/[^\w\u4e00-\u9fff.-]+/g, "-").replace(/^-+|-+$/g, "") || "paper"; }
   function safeZipPath(path) { return !!path && !path.startsWith("/") && !path.split("/").includes("..") && !path.includes("\\"); }
-  function normalizeOrcid(value) { const raw = String(value || "").replace(/^https?:\/\/orcid\.org\//i, "").replace(/[^0-9X]/gi, "").toUpperCase(); return raw.length === 16 ? raw.match(/.{1,4}/g).join("-") : String(value || "").trim(); }
+  function normalizeOrcid(value) {
+    const input = String(value || "").trim();
+    const raw = input.replace(/^https?:\/\/(?:www\.)?orcid\.org\//i, "").replace(/\/$/, "").toUpperCase();
+    return /^\d{15}[\dX]$/.test(raw) ? raw.match(/.{4}/g).join("-") : raw;
+  }
   function validOrcid(value) {
-    const raw = String(value || "").replace(/^https?:\/\/orcid\.org\//i, "").replace(/[^0-9X]/gi, "").toUpperCase();
-    if (!/^\d{15}[\dX]$/.test(raw)) return false;
+    const id = normalizeOrcid(value);
+    if (!/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(id)) return false;
+    const raw = id.replace(/-/g, "");
     let total = 0; for (let i = 0; i < 15; i++) total = (total + Number(raw[i])) * 2;
     const check = (12 - (total % 11)) % 11; return raw[15] === (check === 10 ? "X" : String(check));
   }

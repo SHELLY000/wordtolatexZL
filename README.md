@@ -42,23 +42,35 @@ and open it. For the headless runner, tests and builds:
 git clone https://github.com/SHELLY000/wordtolatexZL
 cd wordtolatexZL && npm ci
 npm run build        # -> galleytex_studio.html
-npm test             # 36 unit, interface-string, pipeline and regression tests (needs Node 18+)
+npm test             # unit, interface-string, pipeline and regression tests (needs Node 18+)
 ```
 
 XeLaTeX (TeX Live) is only needed to compile the exported projects.
+
+The [online demo](https://shelly000.github.io/wordtolatexZL/galleytex_studio.html)
+uses the HTML on the main branch. For a matched release, attach the same freshly built
+HTML to the tag and serve it on GitHub Pages. Compare the SHA-256 of the two downloads.
+
 
 ## Quick start
 
 The full manual is `GalleyTeX_USER_MANUAL.md`; a Chinese manual covering the author- and editor-facing sections is `docs/USER_MANUAL_zh.md`. The interface is English by default; the **EN / 中文** switch
 in the header changes it to Simplified Chinese.
 
-1. Open `galleytex_studio.html`, fill in the conference/journal details once (they are remembered).
+1. Open `galleytex_studio.html`. The initial layout is **Two columns (sigconf)** with the
+   GAITDI 2026 venue settings. You can edit the venue details or change the layout.
 2. Upload the `.docx`. The left panel lists the recognised title, authors, abstract, keywords
    and every body block with its type; the right panel shows the template preview.
 3. Correct anything that is wrong: edit text or LaTeX in a block, change a block's type with
    the drop-down (heading level / paragraph / caption / reference entry), fix author fields.
    The checklist tells you what still needs attention (unconverted objects, unmatched
    citations, headings inferred from bold text, missing countries, …).
+   Use **Edit formula** to correct extracted LaTeX or **Replace with LaTeX** to
+   supply code for a formula image or an eligible numbered text block.
+   In **Two columns (sigconf)**, the figure/table width control offers **Auto**,
+   **Single column** and **Full width**. Full-width floats may move to a page top.
+   Long tables use one-column continuation pages and can retain a narrow table width
+   when explicitly requested.
 4. Export the LaTeX project (`main.tex` + template + figures) and compile it with
    `latexmk main.tex` (XeLaTeX), or hand the ZIP to the editorial office.
 
@@ -129,8 +141,9 @@ as `\mathrm{}` and Pandoc ignores.
 
 ## Limitations
 
-- Legacy WPS equation support covers Equation.KSEE3 objects with supported MTEF v3 records.
-  Other embedded equation formats and unsupported records retain their available previews.
+- Legacy equation support covers supported MTEF v3 records in WPS Equation.KSEE3
+  and compatible Equation Editor containers. Unsupported objects retain their available
+  previews. Formula images require supplied LaTeX for replacement.
 - Native Word charts have no bitmap in the file; they become placeholders.
 - Heading promotion from bold text is a heuristic and is flagged for confirmation in the checklist.
 - The bundled template is ACM `acmart`; other templates require a template module (the generator

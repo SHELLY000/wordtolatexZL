@@ -49,11 +49,11 @@ test("pipeline: WPS equations and OMML export together, with a fallback for an u
   const documentPath = "word/document.xml";
   const relsPath = "word/_rels/document.xml.rels";
   const typesPath = "[Content_Types].xml";
-  const object = (n) => '<w:object><v:shape><v:imagedata r:id="rIdWpsPreview"/></v:shape>' +
-    '<o:OLEObject ProgID="Equation.KSEE3" Type="Embed" r:id="rIdWps' + n + '"/></w:object>';
+  const object = (n, progId = "Equation.KSEE3") => '<w:object><v:shape><v:imagedata r:id="rIdWpsPreview"/></v:shape>' +
+    '<o:OLEObject ProgID="' + progId + '" Type="Embed" r:id="rIdWps' + n + '"/></w:object>';
   const paragraphs = '<w:p><w:r><w:t xml:space="preserve">Before </w:t>' + object(1) +
     '<w:t xml:space="preserve"> after.</w:t></w:r></w:p>' +
-    '<w:p><w:r>' + object(1) + '</w:r><w:r><w:t>(2)</w:t></w:r></w:p>' +
+    '<w:p><w:r>' + object(1, "Equation.3") + '</w:r><w:r><w:t>(2)</w:t></w:r></w:p>' +
     '<w:p><w:r>' + object(2) + '</w:r><w:r><w:t>(3)</w:t></w:r></w:p>';
   const xml = (await zip.file(documentPath).async("string")).replace(/<w:p><m:oMath(?=[\s>])/, paragraphs + "$&");
   assert.ok(xml.includes(paragraphs));
